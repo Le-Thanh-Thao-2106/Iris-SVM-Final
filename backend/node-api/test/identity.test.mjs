@@ -26,6 +26,11 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   let modelCalls = 0;
   let deletion;
   let inserted;
+  const recordDate = '2026-03-20T01:02:03+00:00';
+  const firstPage = Array.from({ length: 500 }, (_, i) => ({
+    id: '5a3913c0-fc53-4070-ae41-' + (1000 - i).toString().padStart(12, '0'),
+    created_at: recordDate,
+  }));
   const upstream = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://test.invalid');
     const chunks = [];
@@ -70,6 +75,13 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
         case '/rest/v1/experiment_history':
           if (req.method === 'GET') {
             assert.equal(url.searchParams.get('user_id'), role === 'USER' ? 'eq.' + resident : null);
+            if (url.pathname.endsWith('/prediction_history')) {
+              const filter = url.searchParams.get('or');
+              if (!filter) return json(firstPage);
+              assert.equal(filter, '(created_at.lt.' + recordDate + ',and(created_at.eq.' + recordDate
+                + ',id.lt."' + firstPage.at(-1).id + '"))');
+              return json([{ id: record, created_at: '2026-03-19T01:02:03+00:00' }]);
+            }
             return json([]);
           }
           if (req.method === 'POST') {
@@ -140,7 +152,11 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
 
   const getSession = path => get(path, { headers: { Cookie: cookie } });
   assert.deepEqual(await (await getSession('/auth/me')).json(), { id: resident, name: 'Người dùng thử', role: 'USER' });
-  assert.equal((await getSession('/api/history')).status, 200);
+  const listing = await getSession('/api/history');
+  assert.equal(listing.status, 200);
+  const { predictions } = await listing.json();
+  assert.equal(predictions.length, 501);
+  assert.equal(predictions.at(-1).id, record);
   const prediction = {
     user_id: 'other-user', prediction: 'setosa', method: 'Nhập số liệu',
     sepal_length: 5.1, sepal_width: 3.5, petal_length: 1.4, petal_width: 0.2,

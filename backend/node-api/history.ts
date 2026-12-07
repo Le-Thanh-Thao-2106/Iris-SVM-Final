@@ -40,6 +40,24 @@ function query(table: string, filters: Record<string, string>) {
   return table + '?' + params.toString();
 }
 
+async function listRecords(table: string, filters: Record<string, string>) {
+  const records = [];
+  const pageSize = 500;
+  let cursor: Record<string, string> = {};
+  // Timestamp and ID form a stable cursor when somebody adds a row during a read.
+  for (;;) {
+    const page = await database(query(table, {
+      ...filters, ...cursor, order: 'created_at.desc,id.desc', limit: String(pageSize),
+    }));
+    records.push(...page);
+    if (page.length < pageSize) return records;
+    const last = page.at(-1);
+    const { created_at: date, id } = last;
+    const value = '"' + id.replace(/[\\"]/g, '\\$&') + '"';
+    cursor = { or: '(created_at.lt.' + date + ',and(created_at.eq.' + date + ',id.lt.' + value + '))' };
+  }
+}
+
 async function insert(table: string, payload: object) {
   const rows = await database(table, {
     method: 'POST',
@@ -58,13 +76,12 @@ export function registerHistory(app: Express) {
 
   app.get('/api/history', route(async (req, res) => {
     const filter = ownerFilter(req);
-    const listing = { order: 'created_at.desc,id.desc', ...filter };
     const admin = getUser(req).role === 'ADMIN';
     const [predictions, experiments, users] = await Promise.all([
-      database(query('prediction_history', listing)),
-      database(query('experiment_history', listing)),
+      listRecords('prediction_history', filter),
+      listRecords('experiment_history', filter),
       admin
-        ? database(query('app_users', { select: 'id,name,role,created_at', order: 'created_at.desc,id.desc' }))
+        ? listRecords('app_users', { select: 'id,name,role,created_at' })
         : [],
     ]);
     res.json({ predictions, experiments, users });
