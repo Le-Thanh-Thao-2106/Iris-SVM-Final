@@ -112,6 +112,7 @@ function updateLoginGate(message, showLogin) {
 }
 
 function clearSession(message) {
+  sessionStorage.removeItem('iris_tab_authenticated');
   currentUser = null;
   historyVersion++;
   userHistory = [];
@@ -160,13 +161,22 @@ const guessStats = {
 // 4. SESSION & UI INITIALIZATION & SUPABASE SYNC
 // =====================================================================
 async function initUserSession() {
+  const signedIn = sessionStorage.getItem('iris_login_completed') === '1';
+  sessionStorage.removeItem('iris_login_completed');
+  const reloading = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+  if (!signedIn && !(reloading && sessionStorage.getItem('iris_tab_authenticated') === '1')) {
+    updateLoginGate('Vui lòng đăng nhập qua Identity Center.', true);
+    return;
+  }
   updateLoginGate('Đang kiểm tra phiên đăng nhập…', false);
   try {
     currentUser = await apiRequest('/auth/me');
   } catch (error) {
+    sessionStorage.removeItem('iris_tab_authenticated');
     updateLoginGate(error.message, true);
     return;
   }
+  sessionStorage.setItem('iris_tab_authenticated', '1');
   updateUserUI();
   document.getElementById('authGateScreen').classList.add('hidden');
   document.getElementById('mainNavbar').inert = false;
@@ -2573,6 +2583,7 @@ window.closeAuthModal = function() {
 window.handleLogout = async function() {
   try {
     await apiRequest('/auth/logout', { method: 'POST' });
+    sessionStorage.removeItem('iris_tab_authenticated');
     location.replace('/');
   } catch (error) {
     window.closeAuthModal();
@@ -2820,4 +2831,8 @@ window.addEventListener('DOMContentLoaded', () => {
   initNavbarScrollHide();
   initChartResizeHandlers();
   checkApiHealth();
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) clearSession('Vui lòng đăng nhập qua Identity Center.');
 });

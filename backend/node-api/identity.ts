@@ -150,7 +150,7 @@ export function registerIdentity(app: Express) {
       p_previous_hash: validToken(previous) ? hash(previous) : null,
       p_expires: new Date(expires * 1000).toISOString(),
     });
-    res.cookie(sessionCookie, session, { ...cookieOptions, expires: new Date(expires * 1000) });
+    res.cookie(sessionCookie, session, cookieOptions);
     res.sendStatus(204);
   }));
 
