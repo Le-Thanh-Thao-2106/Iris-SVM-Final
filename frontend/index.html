@@ -13,27 +13,7 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="alternate icon" href="./favicon.ico" />
 
-    <!-- Khi mở trực tiếp bằng file://, Tailwind cần browser runtime; Render/Vite không dùng nhánh này. -->
-    <script type="module">
-      window.IRIS_API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-      if (window.location.protocol === 'file:') {
-        const tailwindScript = document.createElement('script');
-        tailwindScript.src = 'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4';
-        document.head.appendChild(tailwindScript);
-      }
-    </script>
-
-    <!-- Google Fonts & Stylesheet -->
     <link rel="stylesheet" href="./src/index.css" />
-
-    <!-- Cho phép mở index.html trực tiếp bằng file:// mà vẫn resolve Supabase module -->
-    <script type="importmap">
-    {
-      "imports": {
-        "@supabase/supabase-js": "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm"
-      }
-    }
-    </script>
 
     <!-- Thư viện đọc CSV / XLSX / XLS -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
@@ -48,7 +28,7 @@
     <div class="fixed bottom-[-10%] left-[-5%] w-[720px] h-[720px] rounded-full pointer-events-none z-0 orb-breathe bg-[radial-gradient(circle,rgba(232,112,42,0.22)_0%,rgba(242,193,78,0.12)_50%,transparent_75%)] blur-3xl" style="animation-delay: -3.5s;"></div>
     <div class="fixed top-[35%] left-[25%] w-[600px] h-[600px] rounded-full pointer-events-none z-0 orb-breathe bg-[radial-gradient(circle,rgba(232,112,42,0.16)_0%,rgba(242,193,78,0.08)_50%,transparent_75%)] blur-3xl" style="animation-delay: -1.8s;"></div>
 
-    <!-- 1. FULLSCREEN AUTH GATE (SPLIT SCREEN ĐĂNG NHẬP / ĐĂNG KÝ) -->
+    <!-- 1. ĐĂNG NHẬP QUA IDENTITY CENTER -->
     <div id="authGateScreen" class="fixed inset-0 z-[200] flex items-center justify-center bg-[#0b0c10]/95 backdrop-blur-2xl overflow-y-auto">
         <div class="w-full min-h-screen md:min-h-0 md:max-w-5xl md:h-[650px] bg-[#101114] border border-white/[0.14] md:rounded-3xl shadow-2xl overflow-hidden flex flex-col md:grid md:grid-cols-[1.25fr_1fr] relative">
             
@@ -71,7 +51,7 @@
                 </div>
             </div>
 
-            <!-- CỘT PHẢI: FORM ĐĂNG NHẬP / ĐĂNG KÝ -->
+            <!-- CỘT PHẢI: ĐĂNG NHẬP DÙNG CHUNG -->
             <div class="p-8 sm:p-10 flex flex-col justify-center bg-[#101114] relative z-10 flex-1">
                 <div class="flex items-center gap-3 mb-6">
                     <div class="w-10 h-10 rounded-2xl bg-white/[0.08] border border-white/20 flex items-center justify-center">
@@ -81,86 +61,21 @@
                     </div>
                     <div>
                         <h1 class="text-xl font-playfair text-white">Iris SVM Platform</h1>
-                        <p class="text-xs text-white/60">Đăng nhập tài khoản để tiếp tục</p>
+                        <p class="text-xs text-white/60">Sử dụng tài khoản dùng chung để tiếp tục</p>
                     </div>
                 </div>
 
-                <!-- TABS: ĐĂNG NHẬP / ĐĂNG KÝ -->
-                <div class="flex rounded-full bg-white/[0.06] border border-white/15 p-1 mb-6">
-                    <button id="gateTabSignIn" type="button" class="flex-1 py-2 text-xs font-semibold rounded-full transition-all duration-200 bg-white text-gray-900 shadow" onclick="switchGateAuthTab('signin')">
-                        Đăng nhập
-                    </button>
-                    <button id="gateTabSignUp" type="button" class="flex-1 py-2 text-xs font-semibold rounded-full transition-all duration-200 text-white/70 hover:text-white" onclick="switchGateAuthTab('signup')">
-                        Đăng ký
-                    </button>
-                </div>
-
-                <form id="gateAuthForm" onsubmit="handleGateAuthSubmit(event)" class="space-y-4">
-                    <div id="gateNameRow" style="display: none;">
-                        <label class="block text-xs font-medium text-white/70 mb-1.5">Họ và Tên</label>
-                        <input id="gateNameInput" type="text" placeholder="Nguyễn Văn A" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a] focus:ring-1 focus:ring-[#e8702a] transition-all" />
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-medium text-white/70 mb-1.5">Email tài khoản</label>
-                        <input id="gateEmailInput" type="email" required placeholder="name@example.com" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a] focus:ring-1 focus:ring-[#e8702a] transition-all" />
-                    </div>
-
-                    <div>
-                        <div class="flex justify-between items-center mb-1.5">
-                            <label class="text-xs font-medium text-white/70">Mật khẩu</label>
-                            <span class="text-xs text-white/50 hover:text-white cursor-pointer" onclick="openForgotPasswordModal()">Quên mật khẩu?</span>
-                        </div>
-                        <input id="gatePasswordInput" type="password" required placeholder="••••••••" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a] focus:ring-1 focus:ring-[#e8702a] transition-all" />
-                    </div>
-
-                    <div id="gateAuthError" style="display: none;" class="p-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs"></div>
-
-                    <!-- THÀNH CÔNG FEEDBACK -->
-                    <div id="gateAuthSuccess" style="display: none;" class="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-                        <span>✓</span> <span>Đăng nhập thành công! Đang chuyển hướng...</span>
-                    </div>
-
-                    <button id="gateSubmitBtn" type="submit" class="w-full py-3 px-6 rounded-full bg-[#e8702a] hover:bg-[#d2611f] active:scale-[0.98] text-white font-medium text-sm transition-all shadow-lg shadow-[#e8702a]/25 flex items-center justify-center gap-2">
-                        Đăng nhập vào Hệ thống
-                    </button>
-                </form>
-
-                <p class="text-[11px] text-center text-white/40 mt-6">
-                    Được bảo vệ bởi cơ sở dữ liệu Supabase & Thuật toán SVM 4.0
-                </p>
+                <p id="gateAuthStatus" class="text-sm text-white/75 mb-5" role="status">Đang kiểm tra phiên đăng nhập…</p>
+                <a id="identityLogin" href="/auth/launch" hidden
+                   class="min-h-11 py-3 px-6 rounded-full bg-[#e8702a] hover:bg-[#f2a36e] text-[#101114] font-semibold text-sm text-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
+                    Đăng nhập qua Identity Center
+                </a>
             </div>
-        </div>
-    </div>
-
-    <!-- MODAL QUÊN / ĐỔI MẬT KHẨU (nằm NGOÀI màn đăng nhập để dùng được cả khi đã đăng nhập): quên = email + họ tên đã đăng ký; đổi = mật khẩu hiện tại -->
-    <div id="forgotPasswordModal" class="hidden fixed inset-0 z-[300] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
-        <div class="w-full max-w-md rounded-3xl border border-white/15 bg-[#17181f] shadow-2xl p-6 sm:p-8 relative">
-            <button type="button" onclick="closeForgotPasswordModal()" class="absolute top-4 right-4 text-white/50 hover:text-white text-xl" aria-label="Đóng">×</button>
-            <div class="w-12 h-12 rounded-2xl bg-[#e8702a]/15 border border-[#e8702a]/30 flex items-center justify-center text-2xl mb-4">🔐</div>
-            <h2 id="passwordChangeTitle" class="text-xl font-semibold text-white">Quên mật khẩu</h2>
-            <p id="passwordChangeDescription" class="text-xs text-white/55 mt-1 mb-5">Nhập email tài khoản và mật khẩu mới để đặt lại mật khẩu.</p>
-            <div class="space-y-3">
-                <div id="forgotEmailGroup">
-                    <label class="block text-xs text-white/70" for="forgotEmail">Email tài khoản</label>
-                    <input id="forgotEmail" type="email" autocomplete="email" placeholder="name@example.com" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-3 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a]" />
-                </div>
-                <div id="forgotCurrentGroup" class="hidden">
-                    <label class="block text-xs text-white/70" for="forgotCurrentPassword">Mật khẩu hiện tại</label>
-                    <input id="forgotCurrentPassword" type="password" autocomplete="current-password" maxlength="72" placeholder="Nhập mật khẩu đang sử dụng" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-3 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a]" />
-                </div>
-                <label class="block text-xs text-white/70" for="forgotNewPassword">Mật khẩu mới</label>
-                <input id="forgotNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="Tối thiểu 8 ký tự" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-3 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a]" />
-                <label class="block text-xs text-white/70" for="forgotConfirmPassword">Xác nhận mật khẩu mới</label>
-                <input id="forgotConfirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="Nhập lại mật khẩu mới" class="w-full bg-white/[0.07] border border-white/20 rounded-2xl px-4 py-3 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#e8702a]" />
-                <button id="forgotChangePasswordBtn" type="button" onclick="submitNewPassword()" class="w-full py-3 rounded-full bg-[#e8702a] hover:bg-[#d2611f] text-white text-sm font-semibold">Đặt lại mật khẩu</button>
-            </div>
-            <div id="forgotFeedback" class="hidden mt-4 p-3 rounded-xl text-xs" role="status" aria-live="polite"></div>
         </div>
     </div>
 
     <!-- 2. FIXED TOP NAVIGATION BAR (FLOATING PILL GLASS WITH SAFE AREA) -->
-    <header id="mainNavbar" class="fixed top-0 left-0 right-0 z-[100] px-3 sm:px-6 py-3 safe-area-header flex items-center justify-between pointer-events-none gap-2 transition-transform duration-300 transform translate-y-0">
+    <header id="mainNavbar" inert class="fixed top-0 left-0 right-0 z-[100] px-3 sm:px-6 py-3 safe-area-header flex items-center justify-between pointer-events-none gap-2 transition-transform duration-300 transform translate-y-0">
         <!-- TRÁI: LOGO SVG + BRAND TEXT -> VỀ TRANG CHỦ -->
         <div class="flex items-center gap-2.5 cursor-pointer pointer-events-auto group shrink-0" onclick="showPage('homePage', null, 'Trang chủ', 'Tổng quan về loài hoa Iris và nền tảng máy học Support Vector Machine')">
             <div class="w-9 h-9 rounded-2xl bg-white/[0.08] backdrop-blur-md border border-white/20 flex items-center justify-center group-hover:border-[#e8702a] transition-colors shadow-lg">
@@ -208,7 +123,7 @@
             <!-- API BADGE (FULL ON DESKTOP, DOT ONLY ON MOBILE) -->
             <div id="apiStatusBadge" class="hidden md:flex items-center gap-1.5 bg-white/[0.08] backdrop-blur-md border border-white/20 rounded-full px-3 py-1.5 text-xs text-white/90">
                 <span id="apiStatusDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span id="apiStatusText" class="font-medium text-[11px] whitespace-nowrap">Supabase Connected</span>
+                <span id="apiStatusText" class="font-medium text-[11px] whitespace-nowrap">Đang kiểm tra SVM</span>
             </div>
             <!-- API DOT ONLY ON MOBILE -->
             <div class="md:hidden flex items-center p-1.5 rounded-full bg-white/[0.1] border border-white/20" title="API Status">
@@ -245,7 +160,7 @@
     </header>
 
     <!-- MOBILE FULLSCREEN NAVIGATION DRAWER (SUPPORT NOTCH, DYNAMIC ISLAND & ANDROID SAFE AREAS) -->
-    <div id="mobileNavDrawer" class="fixed inset-0 z-[150] bg-[#0d0e12]/95 backdrop-blur-2xl hidden flex-col justify-between p-6 safe-area-drawer overflow-y-auto">
+    <div id="mobileNavDrawer" inert class="fixed inset-0 z-[150] bg-[#0d0e12]/95 backdrop-blur-2xl hidden flex-col justify-between p-6 safe-area-drawer overflow-y-auto">
         <div>
             <!-- DRAWER HEADER -->
             <div class="flex justify-between items-center pb-5 border-b border-white/15">
@@ -313,14 +228,16 @@
             </div>
             <div id="mobileDrawerLogoutBtn" class="hidden pt-1">
                 <button onclick="handleLogout(); toggleMobileNav();" class="w-full py-2.5 rounded-xl bg-red-500/15 border border-red-500/30 text-red-200 text-xs font-semibold flex items-center justify-center gap-2">
-                    <span>🚪</span> <span>Đăng xuất tài khoản</span>
+                    <span>🚪</span> <span>Đăng xuất Iris-SVM</span>
                 </button>
             </div>
         </div>
     </div>
 
+    <p id="historyFeedback" role="status" hidden class="fixed bottom-4 right-4 z-[190] max-w-sm rounded-xl bg-[#28212a] border border-white/20 p-4 text-white text-sm shadow-lg"></p>
+
     <!-- MAIN APP WRAPPER -->
-    <div id="root" class="relative z-10 w-full min-h-screen">
+    <div id="root" inert class="relative z-10 w-full min-h-screen">
 
         <!-- ============================================================ -->
         <!-- 0. TRANG CHỦ (HERO & BA LOÀI HOA IRIS) -->
@@ -1348,11 +1265,11 @@
                         <span class="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center justify-center text-sm font-bold">🧪</span>
                         <div>
                             <div class="text-sm font-bold text-white">Danh sách Thí nghiệm Huấn luyện Toàn hệ thống</div>
-                            <div class="text-xs text-white/50">Đồng bộ trực tiếp hai chiều với cơ sở dữ liệu Supabase</div>
+                            <div class="text-xs text-white/50">Lịch sử thí nghiệm được lưu tại Iris-SVM</div>
                         </div>
                     </div>
                     <div class="flex items-center gap-3">
-                        <button type="button" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-xs text-white font-medium transition-all flex items-center gap-1.5 border border-white/15" onclick="loadUserData()" title="Tải lại dữ liệu mới nhất từ Supabase">
+                        <button type="button" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-xs text-white font-medium transition-all flex items-center gap-1.5 border border-white/15" onclick="loadUserData()" title="Tải lại lịch sử Iris-SVM">
                             <span>🔄</span> Làm mới
                         </button>
                         <button id="adminDeleteAllBtn" type="button" class="px-4 py-1.5 rounded-full bg-red-600/80 hover:bg-red-600 active:scale-95 text-xs text-white font-semibold transition-all shadow-lg shadow-red-600/25 flex items-center gap-1.5 border border-red-500/30" onclick="deleteAllAdminExperiments()" title="Xóa toàn bộ bản ghi thí nghiệm trên hệ thống & Supabase">
@@ -1497,27 +1414,17 @@
                     <div class="w-16 h-16 rounded-full bg-gradient-to-tr from-[#e8702a] to-[#f2c14e] mx-auto flex items-center justify-center text-2xl text-black font-bold mb-3 shadow-lg">
                         👤
                     </div>
-                    <div id="modalUserEmail" class="font-semibold text-white text-base">user@example.com</div>
+                    <div id="modalUserName" class="font-semibold text-white text-base"></div>
                     <div id="modalUserRole" class="mt-1"><span class="text-xs px-2.5 py-0.5 rounded-full bg-white/20 text-white uppercase font-bold">USER</span></div>
                 </div>
 
                 <div class="mt-6 pt-4 border-t border-white/10 space-y-3">
-                    <button type="button" class="w-full py-2.5 rounded-full bg-[#e8702a]/15 hover:bg-[#e8702a]/25 border border-[#e8702a]/40 text-orange-200 text-xs font-semibold transition-all" onclick="openLoggedInChangePasswordModal()">
-                        🔐 Đổi mật khẩu
-                    </button>
                     <button type="button" class="w-full py-2.5 rounded-full bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-semibold transition-all" onclick="handleLogout()">
-                        Đăng xuất tài khoản
+                        Đăng xuất Iris-SVM
                     </button>
                 </div>
             </div>
 
-            <!-- VIEW KHI CHƯA ĐĂNG NHẬP -->
-            <div id="authLoggedOutView" class="hidden">
-                <p class="text-xs text-white/70 mb-4">Bạn chưa đăng nhập. Vui lòng đăng nhập để lưu trữ lịch sử nhận diện và dữ liệu huấn luyện cá nhân.</p>
-                <button type="button" class="w-full py-3 rounded-full bg-[#e8702a] text-white text-xs font-medium" onclick="closeAuthModal(); document.getElementById('authGateScreen').classList.remove('hidden');">
-                    Đăng nhập / Đăng ký
-                </button>
-            </div>
         </div>
     </div>
 
@@ -1573,7 +1480,7 @@
                         </div>
                         <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
                             <div class="font-bold text-white mb-1 flex items-center gap-1.5"><span>📈</span> Trực quan & Realtime</div>
-                            <div class="text-white/60">Vẽ Decision Boundary 2D mượt mà, phân tích tệp dữ liệu lớn, benchmark đa mô hình và đồng bộ Supabase Realtime.</div>
+                            <div class="text-white/60">Vẽ Decision Boundary 2D mượt mà, phân tích tệp dữ liệu lớn, benchmark đa mô hình và lưu lịch sử theo tài khoản.</div>
                         </div>
                     </div>
                 </div>

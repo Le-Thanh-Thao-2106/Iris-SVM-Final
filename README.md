@@ -1,5 +1,7 @@
 # IRIS SVM – HỆ THỐNG PHÂN LOẠI HOA IRIS BẰNG THUẬT TOÁN SUPPORT VECTOR MACHINE
 
+> DA1 dùng chung tài khoản với cổng đồ án. Xem [hướng dẫn kết nối Identity Center, chạy SQL và giữ lịch sử cũ](documents/IDENTITY_CENTER_DA1.md).
+
 ## 1. Giới thiệu dự án
 
 **Iris SVM** là hệ thống ứng dụng công nghệ học máy (Machine Learning) nhằm phân loại hoa Iris dựa trên bốn đặc trưng hình thái:
@@ -139,8 +141,7 @@ IRIS-SVM/
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   ├── main.js
-│   │   ├── main.tsx
-│   │   └── supabase.js
+│   │   └── main.tsx
 │   │
 │   ├── index.html
 │   ├── data.json
@@ -266,10 +267,9 @@ Chứa các hàm tiện ích và logic xử lý dùng chung.
 #### e. Các file trực tiếp trong `src/`
 
 - `App.tsx`: Thành phần giao diện chính, quản lý các trang chức năng, điều hướng giữa các trang, trạng thái xác minh, lịch sử và danh sách thử nghiệm.
-- `main.tsx`: Điểm khởi chạy chính của ứng dụng React, thực hiện render thành phần App.
-- `main.js`: File JavaScript hỗ trợ phần khởi tạo được giữ lại trong dự án.
+- `main.tsx`: Điểm vào của giao diện React lưu trong mã nguồn.
+- `main.js`: Điểm khởi chạy hiện tại từ index.html, quản lý phiên Identity Center và gọi API Iris.
 - `index.css`: Chứa các quy tắc CSS, định dạng giao diện, bố cục, màu sắc và hiệu ứng hiển thị.
-- `supabase.js`: Khởi tạo kết nối Supabase thông qua URL và khóa truy cập, phục vụ việc giao tiếp với cơ sở dữ liệu.
 
 ### 3.5. Các file Backend và Machine Learning
 
@@ -371,34 +371,11 @@ Các file này được sử dụng bởi Python FastAPI để tải mô hình �
 
 Trong đó, `metrics.json` được Backend sử dụng để cung cấp thông tin đánh giá cho Frontend và phục vụ hiển thị kết quả so sánh.
 
-### 3.7. Cơ sở dữ liệu – Supabase
+### 3.7. Cơ sở dữ liệu và danh tính
 
-- `supabase_schema.sql`: File chứa các câu lệnh SQL để khởi tạo và cấu hình cơ sở dữ liệu PostgreSQL trên Supabase.
-- `src/supabase.js`: File cấu hình và khởi tạo Supabase Client để Frontend giao tiếp với cơ sở dữ liệu.
+Identity Center xác thực tài khoản dùng chung. Node API xác minh phiên Iris và ghi vào Supabase của DA1. Bảng app_users liên kết tài khoản trung tâm với lịch sử Iris qua ID nội bộ. Hai bảng prediction_history và experiment_history lưu dữ liệu của DA1. Phiên đăng nhập và giao dịch mã một lần có bảng riêng.
 
-Các bảng dữ liệu chính được định nghĩa trong hệ thống:
-
-| Bảng | Chức năng |
-|---|---|
-| `app_users` | Lưu thông tin tài khoản người dùng như ID, họ tên, email, mật khẩu đã mã hóa và vai trò. |
-| `profiles` | Lưu thông tin hồ sơ người dùng, phục vụ quản lý thông tin cá nhân. |
-| `user_preferences` | Lưu cấu hình và các tham số SVM của từng người dùng. |
-| `prediction_history` | Lưu lịch sử dự đoán của người dùng. |
-| `experiment_history` | Lưu thông tin các lần thử nghiệm mô hình SVM. |
-| `app_content` | Lưu trữ nội dung phục vụ ứng dụng. |
-| `auth_rate_limits` | Hỗ trợ giới hạn tần suất các thao tác xác thực, giảm nguy cơ thử đăng nhập hoặc đăng ký liên tục. |
-
-Ngoài ra, file SQL còn định nghĩa:
-
-- Các hàm đăng ký và đăng nhập.
-- Chức năng thay đổi và đặt lại mật khẩu.
-- Hàm băm mật khẩu bằng BCrypt.
-- Trigger tự động xử lý mật khẩu.
-- Các chỉ mục hỗ trợ truy vấn.
-- Phân quyền truy cập dữ liệu.
-- Cấu hình liên quan đến Supabase Realtime.
-
-**Lưu ý:** `supabase_schema.sql` là file cấu trúc và cấu hình cơ sở dữ liệu. Việc triển khai các bảng, hàm và trigger cần được thực hiện trên dự án Supabase tương ứng.
+Cài mới bằng database/supabase_schema.sql. Với dữ liệu Iris đang có, sử dụng database/migrate_identity_center.sql và đối soát ID người dùng theo [hướng dẫn chuyển đổi](documents/IDENTITY_CENTER_DA1.md).
 
 ### 3.8. Các file cấu hình dự án
 
@@ -667,24 +644,7 @@ pip install -r requirements.txt
 
 ### 6.4. Cấu hình biến môi trường
 
-Tạo file `.env` tại thư mục gốc dự án dựa trên `.env.example`.
-
-Nội dung mẫu:
-
-```env
-VITE_SUPABASE_URL=YOUR_SUPABASE_URL
-VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
-
-SVM_API_URL=http://127.0.0.1:8000
-```
-
-Trong đó:
-
-- `VITE_SUPABASE_URL`: URL dự án Supabase.
-- `VITE_SUPABASE_ANON_KEY`: Khóa truy cập công khai của Supabase.
-- `SVM_API_URL`: Địa chỉ Python FastAPI.
-
-Không đưa các khóa bí mật hoặc thông tin xác thực quản trị lên GitHub.
+Dùng backend/node-api/.env.example để cấu hình dịch vụ Node. Điền URL Iris, Identity Center, dịch vụ mô hình và các khóa phía máy chủ theo [hướng dẫn cấu hình](documents/IDENTITY_CENTER_DA1.md). Đặt cùng IRIS_ML_SECRET cho Node và FastAPI.
 
 ### 6.5. Khởi chạy Python FastAPI
 
@@ -738,79 +698,7 @@ http://localhost:3000
 
 ## 7. Triển khai hệ thống trên Render
 
-Dự án sử dụng file `render.yaml` để cấu hình triển khai các dịch vụ trên Render.
-
-Hệ thống được triển khai thành hai Web Service độc lập:
-
-### 7.1. Frontend và Node.js Backend
-
-Tên dịch vụ:
-
-```text
-iris-svm
-```
-
-Cấu hình:
-
-- Runtime: Node.
-- Build Command:
-
-```bash
-npm install && npm run build
-```
-
-- Start Command:
-
-```bash
-npm start
-```
-
-- Health Check Path:
-
-```text
-/health
-```
-
-Dịch vụ này chịu trách nhiệm phục vụ giao diện và xử lý các yêu cầu từ người dùng.
-
-### 7.2. Python Machine Learning API
-
-Tên dịch vụ:
-
-```text
-iris-svm-api
-```
-
-Cấu hình:
-
-- Runtime: Python.
-- Build Command:
-
-```bash
-pip install -r requirements.txt
-```
-
-- Start Command:
-
-```bash
-uvicorn app:app --host 0.0.0.0 --port $PORT
-```
-
-- Health Check Path:
-
-```text
-/health
-```
-
-Dịch vụ này chịu trách nhiệm huấn luyện, dự đoán và đánh giá các mô hình SVM.
-
-### 7.3. Kết nối hai dịch vụ
-
-Trong `render.yaml`, biến môi trường `SVM_API_HOST` của dịch vụ Node.js được cấu hình tham chiếu đến dịch vụ `iris-svm-api`.
-
-Nhờ đó, Node.js có thể chuyển tiếp các yêu cầu đến Python API thông qua địa chỉ dịch vụ nội bộ.
-
----
+Blueprint render.yaml chạy hai dịch vụ. Express phục vụ bản build giao diện và API Iris dưới cùng origin. FastAPI xử lý mô hình và xác thực yêu cầu từ Express bằng khóa dịch vụ. [Trình tự triển khai](documents/IDENTITY_CENTER_DA1.md) mô tả cách cấu hình URL callback, SQL và kiểm thử trước khi bật DA1 trên cổng.
 
 ## 8. Kiểm thử hệ thống
 

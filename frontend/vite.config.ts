@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
@@ -8,13 +7,16 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': import.meta.dirname,
       },
     },
     server: {
       host: '0.0.0.0',
       port: 3000,
+      strictPort: true,
       proxy: {
+        '/auth': 'http://127.0.0.1:3001',
+        '/api/history': 'http://127.0.0.1:3001',
         '/predict-batch': 'http://127.0.0.1:3001',
         '/predict': 'http://127.0.0.1:3001',
         '/train': 'http://127.0.0.1:3001',

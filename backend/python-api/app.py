@@ -1,13 +1,14 @@
 import json
 import os
+from hmac import compare_digest
 from pathlib import Path
 import time
 from typing import Literal
 
 import joblib
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sklearn.datasets import load_iris
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
@@ -25,13 +26,18 @@ app = FastAPI(
     version="3.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+ML_SECRET = os.getenv("IRIS_ML_SECRET", "")
+
+
+@app.middleware("http")
+async def verify_gateway(request: Request, call_next):
+    if request.url.path != "/health":
+        if len(ML_SECRET) < 32:
+            return JSONResponse({"detail": "Iris ML gateway is not configured."}, status_code=503)
+        supplied = request.headers.get("X-Iris-ML-Key", "")
+        if not compare_digest(supplied.encode(), ML_SECRET.encode()):
+            return JSONResponse({"detail": "Iris ML gateway authorization required."}, status_code=403)
+    return await call_next(request)
 
 models = {}
 metrics_data = {}

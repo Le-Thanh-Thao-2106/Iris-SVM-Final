@@ -1,28 +1,24 @@
 import express from 'express';
+import { fileURLToPath } from 'node:url';
+import type { ErrorRequestHandler } from 'express';
+import { HttpError, registerIdentity, requireUser } from './identity.ts';
+import { registerHistory } from './history.ts';
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 const SVM_API_URL = (process.env.SVM_API_URL || (process.env.SVM_API_HOST ? `http://${process.env.SVM_API_HOST}` : 'http://127.0.0.1:8000')).replace(/\/$/, '');
 
 app.use(express.json());
 
-// CORS configuration
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-const SPECIES: Record<number, string> = {
-  0: 'setosa',
-  1: 'versicolor',
-  2: 'virginica',
-};
+registerIdentity(app);
+registerHistory(app);
 
 const AVAILABLE_KERNELS = ['rbf', 'linear', 'poly', 'sigmoid'];
+const upstreamSecret = process.env.IRIS_ML_SECRET || '';
+
+function upstreamHeaders() {
+  if (upstreamSecret.length < 32) throw new HttpError(503, 'Kết nối dịch vụ mô hình chưa được cấu hình.');
+  return { 'Content-Type': 'application/json', 'X-Iris-ML-Key': upstreamSecret };
+}
 
 function roundTo(num: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
@@ -50,32 +46,10 @@ app.get('/health', async (req, res) => {
   });
 });
 
-// Chẩn đoán: Node đang gọi Python ở đâu và Python trả về gì.
-// Mở: https://<node-service>.onrender.com/debug-upstream
-app.get('/debug-upstream', async (req, res) => {
-  const info: Record<string, unknown> = {
-    SVM_API_URL_resolved: SVM_API_URL,
-    env_SVM_API_URL: process.env.SVM_API_URL || null,
-    env_SVM_API_HOST: process.env.SVM_API_HOST || null,
-  };
-  try {
-    const started = Date.now();
-    const r = await fetch(`${SVM_API_URL}/health`, { signal: AbortSignal.timeout(20000) });
-    const text = await r.text();
-    info.upstream_status = r.status;
-    info.upstream_ms = Date.now() - started;
-    info.upstream_content_type = r.headers.get('content-type');
-    info.upstream_body = text.slice(0, 300);
-  } catch (e) {
-    info.upstream_error = String(e);
-  }
-  res.json(info);
-});
-
-app.get('/metrics', async (req, res) => {
+app.get('/metrics', requireUser, async (req, res) => {
   try {
     // Metrics được đọc từ Python service vì mỗi dịch vụ Render có filesystem riêng.
-    const response = await fetch(`${SVM_API_URL}/metrics`);
+    const response = await fetch(`${SVM_API_URL}/metrics`, { headers: upstreamHeaders(), signal: AbortSignal.timeout(15000) });
     const body = await response.text();
     if (!response.ok) return res.status(response.status).send(body);
     const data = JSON.parse(body || '{}');
@@ -102,11 +76,12 @@ app.get('/metrics', async (req, res) => {
   }
 });
 
-app.post('/train', async (req, res) => {
+app.post('/train', requireUser, async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/train`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: upstreamHeaders(),
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify(req.body || {}),
     });
     const body = await response.text();
@@ -123,11 +98,12 @@ app.post('/train', async (req, res) => {
   }
 });
 
-app.post('/train-all', async (req, res) => {
+app.post('/train-all', requireUser, async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/train-all`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: upstreamHeaders(),
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify(req.body || {}),
     });
     const body = await response.text();
@@ -143,11 +119,12 @@ app.post('/train-all', async (req, res) => {
   }
 });
 
-app.post('/predict', async (req, res) => {
+app.post('/predict', requireUser, async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: upstreamHeaders(),
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify(req.body || {}),
     });
 
@@ -165,11 +142,12 @@ app.post('/predict', async (req, res) => {
   }
 });
 
-app.post('/predict-batch', async (req, res) => {
+app.post('/predict-batch', requireUser, async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/predict-batch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: upstreamHeaders(),
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify(req.body || {}),
     });
 
@@ -186,7 +164,7 @@ app.post('/predict-batch', async (req, res) => {
   }
 });
 
-app.get('/random-sample', async (req, res) => {
+app.get('/random-sample', requireUser, async (req, res) => {
   const mode = Math.random();
   let pl: number;
   let pw: number;
@@ -226,7 +204,8 @@ app.get('/random-sample', async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: upstreamHeaders(),
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         sepal_length: sl,
         sepal_width: sw,
@@ -254,7 +233,27 @@ app.get('/random-sample', async (req, res) => {
 });
 
 
-// Node.js chỉ cung cấp API trung gian; giao diện được chạy độc lập trong frontend/.
-app.listen(PORT, '0.0.0.0', () => {
+const frontendDist = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
+const callbackPage = fileURLToPath(new URL('../../frontend/public/auth/callback.html', import.meta.url));
+const callbackScript = fileURLToPath(new URL('../../frontend/public/auth/callback.js', import.meta.url));
+
+app.get('/auth/callback', (_req, res) => {
+  res.set('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  res.sendFile(callbackPage);
+});
+app.get('/auth/callback.js', (_req, res) => res.sendFile(callbackScript));
+app.use(express.static(frontendDist));
+
+const handleError: ErrorRequestHandler = (error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error instanceof HttpError ? error.status : (error.status === 400 ? 400 : 503);
+  const message = error instanceof HttpError ? error.message : 'Yêu cầu Iris tạm thời không xử lý được.';
+  if (status >= 500) console.error('Iris request failed:', req.path, error.name);
+  res.status(status).json({ error: message });
+};
+
+app.use(handleError);
+
+export const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`Node API running at http://0.0.0.0:${PORT}`);
 });

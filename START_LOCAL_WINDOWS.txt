@@ -1,18 +1,24 @@
-CHAY DU AN IRIS SVM TREN WINDOWS
+CHẠY IRIS-SVM TRÊN WINDOWS
 
-1) Terminal Python:
+Hoàn thành cấu hình và SQL cho môi trường thử theo documents/IDENTITY_CENTER_DA1.md.
+Sao chép .env.example thành .env ở thư mục gốc và điền IRIS_ML_SECRET.
+Sao chép backend/node-api/.env.example thành backend/node-api/.env.
+Điền cấu hình Node và dùng cùng IRIS_ML_SECRET ở cả hai tệp.
+
+1. Python, từ thư mục gốc của repo
 cd backend\python-api
-.venv\Scripts\activate
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app:app --reload --host 127.0.0.1 --port 8000 --env-file ../../.env
 
-2) Terminal Node (mo terminal moi tai thu muc goc):
+2. Node API, mở PowerShell mới tại thư mục gốc của repo
 cd backend\node-api
-npm.cmd install
+npm.cmd ci
 npm.cmd run dev
 
-3) Terminal Frontend (mo terminal moi tai thu muc goc):
+3. Giao diện, mở PowerShell mới tại thư mục gốc của repo
 cd frontend
-npm.cmd install
+npm.cmd ci
 npm.cmd run dev
 
-Mo http://localhost:3000
+Mở http://localhost:3000 để dùng URL callback đã đăng ký cho môi trường thử.

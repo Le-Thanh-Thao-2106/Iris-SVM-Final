@@ -1,8 +1,6 @@
-const IRIS_API_BASE = (window.IRIS_API_BASE || '').replace(/\/$/, '');
 /**
  * Iris SVM - Complete Engine, Modern Twilight UI Controller & Supabase Integration
  */
-import { createClient } from '@supabase/supabase-js';
 
 // =====================================================================
 // 1. DATASET IRIS GỐC (150 MẪU)
@@ -46,25 +44,6 @@ const IRIS_DATASET = [
 // =====================================================================
 // CHUẨN MÚI GIỜ VIỆT NAM (HÀ NỘI / ASIA/HO_CHI_MINH - GMT+7)
 // =====================================================================
-function getVietnamISOString() {
-  const d = new Date();
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
-  const parts = formatter.formatToParts(d);
-  const map = {};
-  parts.forEach(p => map[p.type] = p.value);
-  // Định dạng chuẩn ISO múi giờ Việt Nam +07:00 (Hà Nội / TP.HCM)
-  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}:${map.second}+07:00`;
-}
-
 function formatVietnamDateTime(dateVal) {
   if (!dateVal) return '';
   const d = new Date(dateVal);
@@ -117,28 +96,49 @@ const SPECIES_COLORS = {
 // sklearn.svm.SVC. No browser-side SVM implementation is used anymore.
 
 // =====================================================================
-// 3. USER AUTHENTICATION & SUPABASE SESSION
+// 3. USER AUTHENTICATION & IDENTITY CENTER SESSION
 // =====================================================================
-let savedSupabaseUrl = localStorage.getItem('supabase_url');
-let savedSupabaseKey = localStorage.getItem('supabase_anon_key');
+let currentUser = null;
+let registeredUsers = [];
+let historyVersion = 0;
 
-const fallbackSupabaseUrl = 'https://fnpjbrhhuhajgekrofzj.supabase.co';
-const fallbackSupabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZucGpicmhodWhhamdla3JvZnpqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyMjQ0NDksImV4cCI6MjEwNTgwMDQ0OX0.K6aE0Eol_k6jRi4HUKWshZfRmLjrvbWnm9lZMa60Bzg';
+function updateLoginGate(message, showLogin) {
+  document.getElementById('authGateScreen').classList.remove('hidden');
+  document.getElementById('gateAuthStatus').textContent = message;
+  document.getElementById('identityLogin').hidden = !showLogin;
+  document.getElementById('mainNavbar').inert = true;
+  document.getElementById('mobileNavDrawer').inert = true;
+  document.getElementById('root').inert = true;
+}
 
-const SUPABASE_URL = savedSupabaseUrl || import.meta.env?.VITE_SUPABASE_URL || fallbackSupabaseUrl;
-const SUPABASE_ANON_KEY = savedSupabaseKey || import.meta.env?.VITE_SUPABASE_ANON_KEY || fallbackSupabaseKey;
+function clearSession(message) {
+  currentUser = null;
+  historyVersion++;
+  userHistory = [];
+  userTimeline = [];
+  allSystemExperiments = [];
+  registeredUsers = [];
+  window.closeAuthModal();
+  window.closeGuideModal();
+  window.closeAdminUserDetailModal();
+  updateLoginGate(message, true);
+}
 
-export const supabaseClient = (SUPABASE_URL && SUPABASE_ANON_KEY)
-  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
-  : null;
-window.supabase = supabaseClient;
-
-let currentUser = {
-  id: 'guest_user',
-  email: '',
-  name: 'Khách',
-  role: 'USER'
-};
+async function apiRequest(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(25000),
+    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+  });
+  if (response.status === 401 && currentUser) clearSession('Phiên Iris đã hết hạn. Vui lòng đăng nhập lại.');
+  if (response.status === 204) return null;
+  const result = await response.json().catch(() => null);
+  if (!response.ok || result === null) {
+    throw new Error(result?.error || 'Không thể kết nối dịch vụ Iris-SVM.');
+  }
+  return result;
+}
 
 let decisionChartInstance = null;
 let guessChartInstance = null;
@@ -159,60 +159,20 @@ const guessStats = {
 // =====================================================================
 // 4. SESSION & UI INITIALIZATION & SUPABASE SYNC
 // =====================================================================
-let realtimeChannelSubscribed = false;
-
-function setupSupabaseRealtime() {
-  if (!supabaseClient || realtimeChannelSubscribed) return;
-  realtimeChannelSubscribed = true;
+async function initUserSession() {
+  updateLoginGate('Đang kiểm tra phiên đăng nhập…', false);
   try {
-    supabaseClient
-      .channel('iris_realtime_db')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'prediction_history' }, () => {
-        loadUserData();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'experiment_history' }, () => {
-        loadUserData();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => {
-        renderAdminStats();
-      })
-      .subscribe((status) => {
-        console.log('[Supabase Realtime Status]:', status);
-      });
-  } catch (e) {
-    console.warn('Realtime channel error:', e);
+    currentUser = await apiRequest('/auth/me');
+  } catch (error) {
+    updateLoginGate(error.message, true);
+    return;
   }
-}
-
-function initUserSession() {
-  const gate = document.getElementById('authGateScreen');
-  let hasValidSession = false;
-
-  try {
-    const savedUser = localStorage.getItem('iris_active_user');
-    if (savedUser) {
-      const parsed = JSON.parse(savedUser);
-      if (parsed && parsed.email && parsed.id !== 'guest_user') {
-        currentUser = parsed;
-        hasValidSession = true;
-      }
-    }
-  } catch (e) {
-    console.error(e);
-  }
-
-  setupSupabaseRealtime();
-
-  if (hasValidSession) {
-    if (gate) gate.classList.add('hidden');
-    updateUserUI();
-    loadUserData();
-  } else {
-    if (gate) gate.classList.remove('hidden');
-    resetGateAuthForm(false);
-    // Vẫn tải dữ liệu thí nghiệm hệ thống từ Supabase để sẵn sàng
-    loadUserData();
-  }
+  updateUserUI();
+  document.getElementById('authGateScreen').classList.add('hidden');
+  document.getElementById('mainNavbar').inert = false;
+  document.getElementById('mobileNavDrawer').inert = false;
+  document.getElementById('root').inert = false;
+  void loadUserData();
 }
 
 function updateUserUI() {
@@ -221,13 +181,13 @@ function updateUserUI() {
   const adminNavPill = document.getElementById('adminNavPillSection');
   const mobileAdminSec = document.getElementById('mobileAdminSection');
 
-  if (displayEmail) displayEmail.innerText = currentUser.name || currentUser.email || 'Khách';
+  if (displayEmail) displayEmail.innerText = currentUser.name || 'Khách';
   if (roleBadge) {
     roleBadge.innerText = currentUser.role || 'USER';
-    roleBadge.className = `text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase ${currentUser.role === 'ADMIN' ? 'bg-[#f2c14e]/30 text-[#f2c14e]' : 'bg-white/20 text-white'}`;
+    roleBadge.className = `text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase ${currentUser?.role === 'ADMIN' ? 'bg-[#f2c14e]/30 text-[#f2c14e]' : 'bg-white/20 text-white'}`;
   }
 
-  const isAdmin = currentUser.role === 'ADMIN';
+  const isAdmin = currentUser?.role === 'ADMIN';
   if (adminNavPill) {
     adminNavPill.style.display = isAdmin ? 'flex' : 'none';
   }
@@ -236,114 +196,81 @@ function updateUserUI() {
   }
 }
 
+function escapeHtml(value) {
+  const node = document.createElement('span');
+  node.textContent = String(value ?? '');
+  return node.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
 async function loadUserData() {
-  const userPrefix = `iris_user_${currentUser.id}_`;
+  if (!currentUser) return;
+  const version = ++historyVersion;
   try {
-    const h = localStorage.getItem(userPrefix + 'history');
-    userHistory = h ? JSON.parse(h) : [];
-  } catch (e) { userHistory = []; }
-
-  try {
-    const t = localStorage.getItem(userPrefix + 'timeline');
-    userTimeline = t ? JSON.parse(t).filter(e => e && e.trainEngine === 'Python scikit-learn SVC') : [];
-  } catch (e) { userTimeline = []; }
-
-  try {
-    const exps = localStorage.getItem('iris_system_experiments');
-    allSystemExperiments = exps ? JSON.parse(exps).filter(e => e && e.trainEngine === 'Python scikit-learn SVC') : [];
-  } catch (e) { allSystemExperiments = []; }
-
-  renderHistoryTable();
-  renderTimeline();
-  renderBenchmarkTable();
-  renderAdminExperimentsTable();
-
-  // KẾT NỐI VÀ ĐỒNG BỘ DỮ LIỆU TỪ SUPABASE
-  if (supabaseClient) {
-    try {
-      // 1. Tải danh sách người dùng để map tên hiển thị thực tế
-      let usersMap = {};
-      try {
-        const { data: dbUsers } = await supabaseClient.from('app_users').select('id, name, email');
-        if (dbUsers) {
-          dbUsers.forEach(u => {
-            usersMap[u.id] = u.name || u.email;
-          });
-        }
-      } catch (uErr) {}
-
-      // 2. Tải toàn bộ thí nghiệm hệ thống từ Supabase experiment_history
-      const { data: expData, error: expErr } = await supabaseClient
-        .from('experiment_history')
-        .select('*')
-        .ilike('name', 'PYTHON-SVM%')
-        .order('created_at', { ascending: false });
-
-      if (!expErr && expData && expData.length > 0) {
-        allSystemExperiments = expData.map(e => ({
-          id: e.id,
-          trainEngine: 'Python scikit-learn SVC',
-          userName: usersMap[e.user_id] || (e.user_id === currentUser.id ? (currentUser.name || currentUser.email) : 'Người dùng'),
-          userId: e.user_id || 'system',
-          kernel: e.kernel,
-          C: e.c_param,
-          gamma: e.gamma_param,
-          degree: e.degree || 3,
-          features: Array.isArray(e.features) ? e.features : ['4 đặc trưng'],
-          inputValues: e.feature_indices || { sl: 5.1, sw: 3.5, pl: 1.4, pw: 0.2 },
-          accuracy: e.accuracy,
-          precision: e.precision !== null && e.precision !== undefined ? e.precision.toString() : '0.967',
-          recall: e.recall !== null && e.recall !== undefined ? e.recall.toString() : '0.967',
-          f1: e.f1_score !== null && e.f1_score !== undefined ? e.f1_score.toString() : '0.967',
-          svCount: e.support_vector_count || 0,
-          execTime: e.execution_time_ms || 1.0,
-          timestamp: formatVietnamDateTime(e.created_at)
-        }));
-        localStorage.setItem('iris_system_experiments', JSON.stringify(allSystemExperiments));
-
-        if (currentUser.role === 'ADMIN') {
-          userTimeline = [...allSystemExperiments];
-        } else {
-          userTimeline = allSystemExperiments.filter(e => e.userId === currentUser.id);
-        }
-        localStorage.setItem(userPrefix + 'timeline', JSON.stringify(userTimeline));
-        renderTimeline();
-        renderBenchmarkTable();
-        renderAdminExperimentsTable();
-      }
-    } catch (err) {
-      console.warn('Lỗi tải experiment_history từ Supabase:', err);
+    const { predictions, experiments, users } = await apiRequest('/api/history');
+    if (version !== historyVersion || !currentUser) return;
+    registeredUsers = users;
+    const names = new Map(users.map(user => [user.id, user.name]));
+    names.set(currentUser.id, currentUser.name);
+    userHistory = predictions.map(row => ({
+      id: row.id,
+      userId: row.user_id,
+      timestamp: formatVietnamDateTime(row.created_at),
+      sl: Number(row.sepal_length), sw: Number(row.sepal_width),
+      pl: Number(row.petal_length), pw: Number(row.petal_width),
+      prediction: escapeHtml(row.prediction),
+      method: escapeHtml(row.method || 'Nhập số liệu'),
+    }));
+    allSystemExperiments = experiments.map(row => ({
+      id: row.id,
+      userId: row.user_id,
+      userName: names.get(row.user_id) || 'Người dùng',
+      kernel: escapeHtml(row.kernel),
+      C: Number(row.c_param), gamma: row.gamma_param === null ? 'scale' : Number(row.gamma_param),
+      degree: Number(row.degree || 3),
+      features: Array.isArray(row.features) ? row.features.map(escapeHtml) : ['4 đặc trưng'],
+      inputValues: {
+        sl: Number(row.feature_indices?.sl ?? 5.1), sw: Number(row.feature_indices?.sw ?? 3.5),
+        pl: Number(row.feature_indices?.pl ?? 1.4), pw: Number(row.feature_indices?.pw ?? 0.2),
+      },
+      accuracy: Number(row.accuracy),
+      precision: Number(row.precision ?? 0.967).toFixed(3),
+      recall: Number(row.recall ?? 0.967).toFixed(3),
+      f1: Number(row.f1_score ?? 0.967).toFixed(3),
+      svCount: Number(row.support_vector_count || 0), execTime: Number(row.execution_time_ms ?? 1),
+      timestamp: formatVietnamDateTime(row.created_at),
+    }));
+    userTimeline = allSystemExperiments.filter(record => record.userId === currentUser.id);
+    renderHistoryTable();
+    renderTimeline();
+    renderBenchmarkTable();
+    if (currentUser?.role === 'ADMIN') {
+      renderAdminExperimentsTable();
+      renderAdminStats();
     }
+  } catch (error) {
+    if (currentUser && version === historyVersion) announceHistory(error.message);
+  }
+}
 
-    // 3. Tải lịch sử dự đoán từ Supabase prediction_history
-    if (currentUser.id && currentUser.id !== 'guest_user') {
-      try {
-        let query = supabaseClient.from('prediction_history').select('*').order('created_at', { ascending: false });
-        if (currentUser.role !== 'ADMIN') {
-          query = query.eq('user_id', currentUser.id);
-        }
-        const { data: predData, error: predErr } = await query;
-        if (!predErr && predData) {
-          userHistory = predData.map(p => ({
-            id: p.id,
-            timestamp: formatVietnamDateTime(p.created_at),
-            sl: p.sepal_length,
-            sw: p.sepal_width,
-            pl: p.petal_length,
-            pw: p.petal_width,
-            prediction: p.prediction,
-            method: p.method || 'Nhập số liệu'
-          }));
-          localStorage.setItem(userPrefix + 'history', JSON.stringify(userHistory));
-          renderHistoryTable();
-        }
-      } catch (err) {
-        console.warn('Lỗi tải prediction_history từ Supabase:', err);
-      }
-    }
+window.loadUserData = loadUserData;
 
-    // Cập nhật thống kê trang Admin
-    renderAdminStats();
+function announceHistory(message) {
+  const status = document.getElementById('historyFeedback');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+async function changeHistory(resource, method, body) {
+  if (!currentUser) return;
+  announceHistory('');
+  try {
+    await apiRequest('/api/history/' + resource, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    await loadUserData();
+  } catch (error) {
+    if (currentUser) announceHistory(error.message);
   }
 }
 
@@ -485,6 +412,7 @@ async function fetchJsonWithRetry(url, options = {}, { retries = 3, baseDelay = 
     try { data = JSON.parse(text); } catch (_) {}
 
     if (!res.ok) {
+      if (res.status === 401 && currentUser) clearSession('Phiên Iris đã hết hạn. Vui lòng đăng nhập lại.');
       let detail = data && (data.detail || data.message || data.error);
       if (Array.isArray(detail)) detail = detail.map((d) => d && d.msg ? d.msg : JSON.stringify(d)).join('; ');
       throw new Error(
@@ -501,7 +429,7 @@ async function fetchJsonWithRetry(url, options = {}, { retries = 3, baseDelay = 
 
 async function callPredictAPI(sl, sw, pl, pw, kernel) {
   const k = (kernel || document.getElementById('svmKernel')?.value || 'linear').toLowerCase();
-  const data = await fetchJsonWithRetry(`${IRIS_API_BASE}/predict`, {
+  const data = await fetchJsonWithRetry(`/predict`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -644,7 +572,7 @@ async function trainAndRenderBoundary(shouldSaveHistory = false) {
   if (modelInfo) modelInfo.innerText = `Python SVM: ${kernel.toUpperCase()} · Đang huấn luyện thật...`;
 
   try {
-    const payload = await fetchJsonWithRetry(`${IRIS_API_BASE}/train`, {
+    const payload = await fetchJsonWithRetry(`/train`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1290,52 +1218,14 @@ function updateLiveSelectionPoint() {
 // 8. TIMELINE & BENCHMARK STORAGE (YÊU CẦU II.5: LƯU THEO ID TÀI KHOẢN)
 // =====================================================================
 async function addTimelineItem(item) {
-  if (!item.id) {
-    item.id = 'exp_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-  }
-  userTimeline.unshift(item);
-  if (userTimeline.length > 50) userTimeline.pop();
-  localStorage.setItem(`iris_user_${currentUser.id}_timeline`, JSON.stringify(userTimeline));
-
-  const sysExp = {
-    ...item,
-    userName: currentUser.name || currentUser.email,
-    userEmail: currentUser.email,
-    userId: currentUser.id
-  };
-  allSystemExperiments.unshift(sysExp);
-  localStorage.setItem('iris_system_experiments', JSON.stringify(allSystemExperiments));
-
-  renderTimeline();
-  renderBenchmarkTable();
-
-  // Lưu vào Supabase bảng experiment_history
-  if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-    try {
-      const payload = {
-        id: item.id,
-        user_id: currentUser.id,
-        name: `PYTHON-SVM - ${(item.kernel || 'linear').toUpperCase()}`,
-        kernel: (item.kernel || 'linear').toLowerCase(),
-        c_param: parseFloat(item.C) || 1.0,
-        gamma_param: item.gamma === 'scale' ? null : parseFloat(item.gamma),
-        degree: item.degree || 3,
-        features: item.features || ['Cả 4 đặc trưng'],
-        feature_indices: item.inputValues || {},
-        accuracy: parseFloat(item.accuracy) || 96,
-        train_accuracy: parseFloat(item.accuracy) || 96,
-        precision: parseFloat(item.precision) || 0.967,
-        recall: parseFloat(item.recall) || 0.967,
-        f1_score: parseFloat(item.f1) || 0.967,
-        support_vector_count: item.svCount || 0,
-        execution_time_ms: parseFloat(item.execTime) || 1.0,
-        created_at: getVietnamISOString()
-      };
-      await supabaseClient.from('experiment_history').insert(payload);
-    } catch (err) {
-      console.warn('Lỗi Supabase experiment_history:', err);
-    }
-  }
+  await changeHistory('experiments', 'POST', {
+    kernel: item.kernel,
+    c_param: Number(item.C), gamma_param: item.gamma === 'scale' ? null : Number(item.gamma),
+    degree: Number(item.degree || 3), features: item.features, feature_indices: item.inputValues,
+    accuracy: Number(item.accuracy), precision: Number(item.precision), recall: Number(item.recall),
+    f1_score: Number(item.f1), support_vector_count: Number(item.svCount),
+    execution_time_ms: Number(item.execTime),
+  });
 }
 
 function renderTimeline() {
@@ -1368,7 +1258,6 @@ function renderTimeline() {
 
 window.clearTimeline = function() {
   userTimeline = [];
-  localStorage.removeItem(`iris_user_${currentUser.id}_timeline`);
   renderTimeline();
 };
 
@@ -1380,7 +1269,7 @@ function renderBenchmarkTable() {
   const mList = document.getElementById('benchmarkMobileCards');
 
   // Non-admins see ONLY their own timeline history; admins can see all system experiments
-  const datasetToUse = currentUser.role === 'ADMIN' ? allSystemExperiments : userTimeline;
+  const datasetToUse = currentUser?.role === 'ADMIN' ? allSystemExperiments : userTimeline;
 
   const totalRunsEl = document.getElementById('bmTotalRuns');
   const topKernelEl = document.getElementById('bmTopKernel');
@@ -1538,64 +1427,21 @@ function renderBenchmarkChart(rows) {
 }
 
 window.deleteBenchmarkItem = async function(id) {
-  userTimeline = userTimeline.filter(x => x.id !== id);
-  allSystemExperiments = allSystemExperiments.filter(x => x.id !== id);
-  localStorage.setItem(`iris_user_${currentUser.id}_timeline`, JSON.stringify(userTimeline));
-  localStorage.setItem('iris_system_experiments', JSON.stringify(allSystemExperiments));
-
-  if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-    try {
-      await supabaseClient.from('experiment_history').delete().eq('id', id);
-    } catch (e) {}
-  }
-  renderBenchmarkTable();
+  await changeHistory('experiments/' + encodeURIComponent(id), 'DELETE');
 };
 
 window.clearAllBenchmarks = async function() {
-  if (confirm('Bạn có chắc muốn xóa toàn bộ benchmark của bạn?')) {
-    userTimeline = [];
-    localStorage.removeItem(`iris_user_${currentUser.id}_timeline`);
-    if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-      try {
-        await supabaseClient.from('experiment_history').delete().eq('user_id', currentUser.id);
-      } catch (e) {}
-    }
-    renderBenchmarkTable();
+  if (confirm('Bạn có chắc muốn xóa toàn bộ benchmark của mình?')) {
+    await changeHistory('experiments', 'DELETE');
   }
 };
 
-// =====================================================================
-// 10. PREDICTION HISTORY (YÊU CẦU II.5: LƯU & HIỂN THỊ THEO TÀI KHOẢN)
-// =====================================================================
 async function saveUserPrediction(sl, sw, pl, pw, prediction, method) {
-  const item = {
-    id: 'p_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
-    timestamp: formatVietnamDateTime(new Date()),
-    sl, sw, pl, pw,
-    prediction,
-    method: method || 'Nhập số liệu'
-  };
-  userHistory.unshift(item);
-  if (userHistory.length > 50) userHistory.pop();
-  localStorage.setItem(`iris_user_${currentUser.id}_history`, JSON.stringify(userHistory));
-  renderHistoryTable();
-
-  if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-    try {
-      const payload = {
-        user_id: currentUser.id,
-        sepal_length: parseFloat(sl),
-        sepal_width: parseFloat(sw),
-        petal_length: parseFloat(pl),
-        petal_width: parseFloat(pw),
-        prediction: prediction,
-        confidence: 100.0,
-        method: method || 'Nhập số liệu',
-        created_at: getVietnamISOString()
-      };
-      await supabaseClient.from('prediction_history').insert(payload);
-    } catch (err) {}
-  }
+  await changeHistory('predictions', 'POST', {
+    sepal_length: Number(sl), sepal_width: Number(sw),
+    petal_length: Number(pl), petal_width: Number(pw),
+    prediction, method: method || 'Nhập số liệu',
+  });
 }
 
 function renderHistoryTable() {
@@ -1655,26 +1501,12 @@ function renderHistoryTable() {
 }
 
 window.deleteHistoryItem = async function(id) {
-  userHistory = userHistory.filter(x => x.id !== id);
-  localStorage.setItem(`iris_user_${currentUser.id}_history`, JSON.stringify(userHistory));
-  if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-    try {
-      await supabaseClient.from('prediction_history').delete().eq('id', id);
-    } catch (e) {}
-  }
-  renderHistoryTable();
+  await changeHistory('predictions/' + encodeURIComponent(id), 'DELETE');
 };
 
 window.clearUserHistory = async function() {
-  if (confirm('Bạn có chắc muốn xóa toàn bộ lịch sử nhận diện?')) {
-    userHistory = [];
-    localStorage.removeItem(`iris_user_${currentUser.id}_history`);
-    if (supabaseClient && currentUser.id && currentUser.id !== 'guest_user') {
-      try {
-        await supabaseClient.from('prediction_history').delete().eq('user_id', currentUser.id);
-      } catch (e) {}
-    }
-    renderHistoryTable();
+  if (confirm('Bạn có chắc muốn xóa toàn bộ lịch sử nhận diện của mình?')) {
+    await changeHistory('predictions', 'DELETE');
   }
 };
 
@@ -2232,7 +2064,7 @@ window.analyzeFile = function() {
       }
 
       const kernel = (document.getElementById('svmKernel')?.value || 'linear').toLowerCase();
-      const payload = await fetchJsonWithRetry(`${IRIS_API_BASE}/predict-batch`, {
+      const payload = await fetchJsonWithRetry(`/predict-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items, kernel })
@@ -2504,8 +2336,8 @@ function renderAdminExperimentsTable() {
       <tr class="hover:bg-white/[0.04] transition-colors">
         <td class="py-3 px-4 font-bold">
           <!-- YÊU CẦU II.4: BẤM VÔ CHI TIẾT TÊN TÀI KHOẢN -->
-          <button type="button" class="text-[#e8702a] hover:underline flex items-center gap-1.5" onclick="openAdminUserDetail('${uId}', '${userName}')">
-            <span>👤</span> ${userName}
+          <button type="button" class="text-[#e8702a] hover:underline flex items-center gap-1.5" data-account-id="${escapeHtml(uId)}" onclick="openAdminUserDetail(this.dataset.accountId)">
+            <span>👤</span> ${escapeHtml(userName)}
           </button>
         </td>
         <td class="py-3 px-3 uppercase font-semibold text-[#f2c14e]">${e.kernel}</td>
@@ -2529,8 +2361,8 @@ function renderAdminExperimentsTable() {
     mHtml += `
       <div class="iris-glass rounded-2xl p-4 border border-white/15 space-y-2 relative text-xs">
         <div class="flex justify-between items-center pb-2 border-b border-white/10">
-          <button type="button" class="text-[#e8702a] font-bold hover:underline flex items-center gap-1.5" onclick="openAdminUserDetail('${uId}', '${userName}')">
-            <span>👤</span> ${userName}
+          <button type="button" class="text-[#e8702a] font-bold hover:underline flex items-center gap-1.5" data-account-id="${escapeHtml(uId)}" onclick="openAdminUserDetail(this.dataset.accountId)">
+            <span>👤</span> ${escapeHtml(userName)}
           </button>
           <span class="uppercase font-semibold text-[#f2c14e] bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">${e.kernel}</span>
         </div>
@@ -2554,68 +2386,25 @@ function renderAdminExperimentsTable() {
 }
 
 window.deleteAdminExperiment = async function(id) {
-  if (!confirm('Bạn có chắc muốn xóa bản ghi thí nghiệm này khỏi hệ thống?')) return;
-  allSystemExperiments = allSystemExperiments.filter(x => x.id !== id);
-  localStorage.setItem('iris_system_experiments', JSON.stringify(allSystemExperiments));
-
-  if (supabaseClient) {
-    try {
-      await supabaseClient.from('experiment_history').delete().eq('id', id);
-    } catch (e) {}
+  if (confirm('Bạn có chắc muốn xóa bản ghi thí nghiệm này khỏi hệ thống?')) {
+    await changeHistory('experiments/' + encodeURIComponent(id), 'DELETE');
   }
-  renderAdminExperimentsTable();
-  renderTimeline();
-  renderBenchmarkTable();
-  renderAdminStats();
 };
 
 window.deleteAllAdminExperiments = async function() {
-  const confirmed = confirm('⚠️ CẢNH BÁO QUẢN TRỊ VIÊN:\nBạn có chắc chắn muốn xóa TOÀN BỘ lịch sử thí nghiệm của tất cả người dùng trong hệ thống và Supabase không?\n\nThao tác này sẽ dọn sạch toàn bộ dữ liệu thí nghiệm và không thể hoàn tác!');
-  if (!confirmed) return;
-
-  const btn = document.getElementById('adminDeleteAllBtn');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Đang xóa toàn bộ...';
+  if (!confirm('Bạn có chắc muốn xóa toàn bộ lịch sử thí nghiệm của tất cả tài khoản Iris?')) return;
+  const button = document.getElementById('adminDeleteAllBtn');
+  button.disabled = true;
+  try {
+    await changeHistory('admin/experiments', 'DELETE');
+  } finally {
+    button.disabled = false;
   }
-
-  // 1. Xóa trên bộ nhớ cục bộ
-  allSystemExperiments = [];
-  userTimeline = [];
-  localStorage.removeItem('iris_system_experiments');
-  if (currentUser.id) {
-    localStorage.removeItem(`iris_user_${currentUser.id}_timeline`);
-  }
-
-  // 2. Xóa trên Supabase CSDL
-  if (supabaseClient) {
-    try {
-      const { error } = await supabaseClient
-        .from('experiment_history')
-        .delete()
-        .not('id', 'is', null);
-      if (error) {
-        console.warn('Lỗi Supabase khi xóa toàn bộ thí nghiệm:', error);
-      }
-    } catch (e) {
-      console.warn('Lỗi kết nối Supabase:', e);
-    }
-  }
-
-  if (btn) {
-    btn.disabled = false;
-    btn.innerHTML = '<span>🗑️</span> Xóa tất cả thí nghiệm';
-  }
-
-  renderAdminExperimentsTable();
-  renderTimeline();
-  renderBenchmarkTable();
-  renderAdminStats();
-  alert('✅ Đã xóa toàn bộ lịch sử thí nghiệm trên hệ thống và cơ sở dữ liệu Supabase thành công!');
 };
 
 // YÊU CẦU II.4: BẤM VÔ TÊN TÀI KHOẢN HIỆN NHỮNG THAO TÁC TÀI KHOẢN ĐÓ LÀM
-window.openAdminUserDetail = function(userId, userName) {
+window.openAdminUserDetail = function(userId) {
+  const userName = registeredUsers.find(user => user.id === userId)?.name || 'Người dùng';
   const modal = document.getElementById('adminUserDetailModal');
   const title = document.getElementById('adminDetailUserTitle');
   const sub = document.getElementById('adminDetailUserSub');
@@ -2625,7 +2414,7 @@ window.openAdminUserDetail = function(userId, userName) {
   if (sub) sub.innerText = `Mã tài khoản (User ID): ${userId}`;
 
   // Lọc tất cả các thí nghiệm và nhận diện của user này
-  const userExps = allSystemExperiments.filter(x => x.userId === userId || x.userName === userName);
+  const userExps = allSystemExperiments.filter(x => x.userId === userId);
   const userPreds = userHistory.filter(x => x.userId === userId);
 
   let html = `
@@ -2634,6 +2423,7 @@ window.openAdminUserDetail = function(userId, userName) {
         <div class="font-bold text-white text-xs mb-2">📊 Tổng kết hoạt động:</div>
         <div class="grid grid-cols-2 gap-3 text-xs">
           <div>Tổng số lần huấn luyện SVM: <b class="text-[#f2c14e]">${userExps.length}</b></div>
+          <div>Tổng số lượt dự đoán: <b class="text-[#f2c14e]">${userPreds.length}</b></div>
           <div>Lần hoạt động gần nhất: <b class="text-white">${userExps[0]?.timestamp || 'Chưa rõ'}</b></div>
         </div>
       </div>
@@ -2672,23 +2462,9 @@ window.closeAdminUserDetailModal = function() {
   if (modal) modal.classList.add('hidden'), modal.classList.remove('flex');
 };
 
-async function renderAdminStats() {
-  let registeredUsers = [];
-  if (supabaseClient) {
-    try {
-      const { data: dbUsers } = await supabaseClient.from('app_users').select('id, name, email, role, created_at').order('created_at', { ascending: false });
-      if (dbUsers && dbUsers.length > 0) {
-        registeredUsers = dbUsers;
-      }
-    } catch (e) {
-      console.warn('Lỗi đọc app_users từ Supabase:', e);
-    }
-  }
-  if (registeredUsers.length === 0) {
-    registeredUsers = JSON.parse(localStorage.getItem('iris_registered_users') || '[]');
-  }
-
-  const totalUsersCount = registeredUsers.length > 0 ? registeredUsers.length : (currentUser.id !== 'guest_user' ? 1 : 0);
+function renderAdminStats() {
+  if (currentUser?.role !== 'ADMIN') return;
+  const totalUsersCount = registeredUsers.length > 0 ? registeredUsers.length : (currentUser ? 1 : 0);
 
   const uCountEl = document.getElementById('statTotalUsers');
   if (uCountEl) uCountEl.innerText = totalUsersCount;
@@ -2755,19 +2531,19 @@ async function renderAdminStats() {
       const uCreatedAt = u.created_at ? formatVietnamDate(u.created_at) : (u.createdAt || 'Hôm nay');
       html += `
         <tr>
-          <td class="py-2.5 px-4 font-bold text-white">${u.name || u.email || 'User'}</td>
-          <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.role === 'ADMIN' ? 'bg-[#f2c14e]/20 text-[#f2c14e]' : 'bg-white/10 text-white'}">${u.role || 'USER'}</span></td>
+          <td class="py-2.5 px-4 font-bold text-white">${escapeHtml(u.name || 'Người dùng')}</td>
+          <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.role === 'ADMIN' ? 'bg-[#f2c14e]/20 text-[#f2c14e]' : 'bg-white/10 text-white'}">${(u.role === 'ADMIN' ? 'ADMIN' : 'USER')}</span></td>
           <td class="py-2.5 px-4 text-white/60">${uCreatedAt}</td>
-          <td class="py-2.5 px-4 text-emerald-400">Hoạt động (Supabase)</td>
+          <td class="py-2.5 px-4 text-emerald-400">Đã lưu tại Iris-SVM</td>
         </tr>
       `;
       mHtml += `
         <div class="iris-glass rounded-2xl p-3.5 border border-white/10 flex justify-between items-center text-xs">
           <div>
-            <div class="font-bold text-white">${u.name || u.email || 'User'}</div>
+            <div class="font-bold text-white">${escapeHtml(u.name || 'Người dùng')}</div>
             <div class="text-[11px] text-white/60">Ngày đăng ký: ${uCreatedAt}</div>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.role === 'ADMIN' ? 'bg-[#f2c14e]/20 text-[#f2c14e]' : 'bg-white/10 text-white'}">${u.role || 'USER'}</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.role === 'ADMIN' ? 'bg-[#f2c14e]/20 text-[#f2c14e]' : 'bg-white/10 text-white'}">${(u.role === 'ADMIN' ? 'ADMIN' : 'USER')}</span>
         </div>
       `;
     });
@@ -2777,425 +2553,30 @@ async function renderAdminStats() {
 }
 
 // =====================================================================
-// 14. AUTH GATE & MODALS (NGOẠI LỆ 1B & YÊU CẦU II.1 - SUPABASE AUTH)
+// 14. IDENTITY CENTER & TÀI KHOẢN IRIS
 // =====================================================================
-function resetGateAuthForm(keepEmail = false) {
-  const errBox = document.getElementById('gateAuthError');
-  const successBox = document.getElementById('gateAuthSuccess');
-  const submitBtn = document.getElementById('gateSubmitBtn');
-  const passwordInput = document.getElementById('gatePasswordInput');
-  const nameInput = document.getElementById('gateNameInput');
-  const emailInput = document.getElementById('gateEmailInput');
-
-  if (errBox) {
-    errBox.style.display = 'none';
-    errBox.innerText = '';
-  }
-  if (successBox) {
-    successBox.style.display = 'none';
-  }
-  if (passwordInput) {
-    passwordInput.value = '';
-  }
-  if (!keepEmail && emailInput) {
-    emailInput.value = '';
-  }
-  if (nameInput) {
-    nameInput.value = '';
-  }
-  if (submitBtn) {
-    submitBtn.disabled = false;
-    const isSignUp = document.getElementById('gateNameRow')?.style.display === 'block';
-    submitBtn.innerText = isSignUp ? 'Tạo tài khoản mới' : 'Đăng nhập vào Hệ thống';
-  }
-}
-window.resetGateAuthForm = resetGateAuthForm;
-
-window.switchGateAuthTab = function(tab) {
-  const isSignIn = tab === 'signin';
-  const tabSignIn = document.getElementById('gateTabSignIn');
-  const tabSignUp = document.getElementById('gateTabSignUp');
-  const nameRow = document.getElementById('gateNameRow');
-  const submitBtn = document.getElementById('gateSubmitBtn');
-  const errBox = document.getElementById('gateAuthError');
-  const successBox = document.getElementById('gateAuthSuccess');
-
-  if (tabSignIn) {
-    tabSignIn.className = isSignIn
-      ? 'flex-1 py-2 text-xs font-semibold rounded-full transition-all bg-white text-gray-900 shadow'
-      : 'flex-1 py-2 text-xs font-semibold rounded-full transition-all text-white/70 hover:text-white';
-  }
-
-  if (tabSignUp) {
-    tabSignUp.className = !isSignIn
-      ? 'flex-1 py-2 text-xs font-semibold rounded-full transition-all bg-white text-gray-900 shadow'
-      : 'flex-1 py-2 text-xs font-semibold rounded-full transition-all text-white/70 hover:text-white';
-  }
-
-  if (nameRow) nameRow.style.display = isSignIn ? 'none' : 'block';
-  if (submitBtn) {
-    submitBtn.disabled = false;
-    submitBtn.innerText = isSignIn ? 'Đăng nhập vào Hệ thống' : 'Tạo tài khoản mới';
-  }
-  if (errBox) {
-    errBox.style.display = 'none';
-    errBox.innerText = '';
-  }
-  if (successBox) {
-    successBox.style.display = 'none';
-  }
-};
-
-window.handleGateAuthSubmit = async function(e) {
-  e.preventDefault();
-  const email = document.getElementById('gateEmailInput')?.value.trim() || '';
-  const password = document.getElementById('gatePasswordInput')?.value || '';
-  const name = document.getElementById('gateNameInput')?.value.trim() || email.split('@')[0];
-  const isSignUp = document.getElementById('gateNameRow')?.style.display === 'block';
-  const errBox = document.getElementById('gateAuthError');
-  const successBox = document.getElementById('gateAuthSuccess');
-  const submitBtn = document.getElementById('gateSubmitBtn');
-
-  if (errBox) {
-    errBox.style.display = 'none';
-    errBox.innerText = '';
-  }
-  if (successBox) {
-    successBox.style.display = 'none';
-  }
-
-  if (!email || !password) {
-    if (errBox) {
-      errBox.style.display = 'block';
-      errBox.innerText = '⚠️ Vui lòng nhập đầy đủ Email và Mật khẩu!';
-    }
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerText = isSignUp ? 'Tạo tài khoản mới' : 'Đăng nhập vào Hệ thống';
-    }
-    return;
-  }
-
-  if (password.length < 5) {
-    if (errBox) {
-      errBox.style.display = 'block';
-      errBox.innerText = '⚠️ Mật khẩu yêu cầu tối thiểu 5 ký tự!';
-    }
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerText = isSignUp ? 'Tạo tài khoản mới' : 'Đăng nhập vào Hệ thống';
-    }
-    return;
-  }
-
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.innerText = 'Đang kết nối Supabase...';
-  }
-
-  try {
-    let authenticatedUser = null;
-
-    // Hiển thị lỗi và mở lại nút bấm (dùng chung cho đăng ký / đăng nhập)
-    const failAuth = (message) => {
-      if (errBox) {
-        errBox.style.display = 'block';
-        errBox.innerText = '⚠️ ' + message;
-      }
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.innerText = isSignUp ? 'Tạo tài khoản mới' : 'Đăng nhập vào Hệ thống';
-      }
-    };
-
-    if (isSignUp) {
-      // Đăng ký: Supabase tự kiểm tra trùng email, mã hoá BCrypt mật khẩu và quyết định vai trò.
-      const result = await callAuthRpc('register_user', {
-        p_name: name,
-        p_email: email,
-        p_password: password
-      });
-      if (!result.ok) return failAuth(authErrorMessage(result, 'signup'));
-      authenticatedUser = mapDbUserToSession(result.user);
-    } else {
-      // Đăng nhập: Supabase đối chiếu email + mật khẩu với bản băm đã lưu, trả về thông tin tài khoản nếu đúng.
-      const result = await callAuthRpc('login_user', { p_email: email, p_password: password });
-      if (result.ok) {
-        authenticatedUser = mapDbUserToSession(result.user);
-      } else if (result.code === 'network' && email === 'admin@gmail.com' && password === 'admin') {
-        // Chỉ dùng khi KHÔNG kết nối được Supabase (chế độ demo offline)
-        authenticatedUser = {
-          id: '00000000-0000-0000-0000-000000000001',
-          email: 'admin@gmail.com',
-          name: 'Lê Thanh Thảo (Admin)',
-          role: 'ADMIN',
-          createdAt: formatVietnamDate(new Date())
-        };
-      } else {
-        return failAuth(authErrorMessage(result, 'signin'));
-      }
-    }
-
-    currentUser = authenticatedUser;
-    localStorage.setItem('iris_active_user', JSON.stringify(currentUser));
-
-    const registeredUsers = JSON.parse(localStorage.getItem('iris_registered_users') || '[]');
-    if (!registeredUsers.some(u => u.email === currentUser.email)) {
-      registeredUsers.push(currentUser);
-      localStorage.setItem('iris_registered_users', JSON.stringify(registeredUsers));
-    }
-
-    // Hiển thị thông báo thành công
-    if (successBox) {
-      successBox.style.display = 'flex';
-      successBox.innerHTML = `<span>✓</span> <span>Đăng nhập thành công! Đang chuyển hướng...</span>`;
-    }
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.innerText = '✓ Thành công';
-    }
-
-    // NGOẠI LỆ 1B: Sau khi đăng nhập thành công, hiệu ứng ngắn 600-800ms -> TỰ ĐỘNG mở modal Giới thiệu & Hướng dẫn trên nền Trang chủ
-    setTimeout(() => {
-      const gate = document.getElementById('authGateScreen');
-      if (gate) gate.classList.add('hidden');
-      
-      // Reset form để sẵn sàng cho lần đăng xuất/đăng nhập kế tiếp
-      resetGateAuthForm(true);
-
-      updateUserUI();
-      loadUserData();
-      window.showPage('homePage', document.getElementById('navHome'), 'Trang chủ', 'Tổng quan về loài hoa Iris và nền tảng máy học Support Vector Machine');
-      window.openGuideModal();
-    }, 700);
-
-  } catch (err) {
-    console.error('Lỗi trong handleGateAuthSubmit:', err);
-    if (errBox) {
-      errBox.style.display = 'block';
-      errBox.innerText = '⚠️ Đã có lỗi xảy ra khi xác thực với cơ sở dữ liệu. Vui lòng thử lại!';
-    }
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerText = isSignUp ? 'Tạo tài khoản mới' : 'Đăng nhập vào Hệ thống';
-    }
-  }
-};
-
-// =====================================================================
-// QUÊN / ĐỔI MẬT KHẨU: xử lý hoàn toàn trong Supabase (không gửi email)
-//  - Quên mật khẩu : email + mật khẩu mới                       -> reset_password_by_email
-//  - Đổi mật khẩu  : mật khẩu hiện tại + mật khẩu mới           -> change_password
-// Mật khẩu được băm BCrypt ngay trong CSDL; trình duyệt không bao giờ nhận lại mật khẩu/bản băm.
-// =====================================================================
-let passwordChangeMode = 'forgot';
-
-// Gọi hàm RPC trong Supabase và luôn trả về object {ok, code, ...}
-async function callAuthRpc(fn, params) {
-  if (!supabaseClient) return { ok: false, code: 'network' };
-  try {
-    const { data, error } = await supabaseClient.rpc(fn, params);
-    if (error) {
-      console.warn(`Supabase RPC ${fn} lỗi:`, error);
-      if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, code: 'not_installed' };
-      return { ok: false, code: error.code ? 'server' : 'network' };
-    }
-    return (data && typeof data === 'object') ? data : { ok: false, code: 'server' };
-  } catch (e) {
-    console.warn(`Không gọi được Supabase RPC ${fn}:`, e);
-    return { ok: false, code: 'network' };
-  }
-}
-
-// Chuyển mã lỗi từ Supabase thành thông báo tiếng Việt
-function authErrorMessage(result, context) {
-  switch (result && result.code) {
-    case 'invalid_input':
-      return 'Thông tin nhập chưa hợp lệ. Vui lòng kiểm tra lại.';
-    case 'locked':
-      return `Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau ${result.retry_minutes || 15} phút.`;
-    case 'invalid_credentials':
-      return context === 'change'
-        ? 'Mật khẩu hiện tại không chính xác.'
-        : 'Email hoặc mật khẩu không chính xác. Nếu chưa có tài khoản, hãy chuyển sang tab Đăng ký.';
-    case 'email_not_found':
-      return 'Email này chưa được đăng ký trong hệ thống.';
-    case 'email_exists':
-      return 'Email này đã được đăng ký trong hệ thống! Vui lòng chuyển sang tab Đăng nhập.';
-    case 'weak_password':
-      return context === 'signup'
-        ? 'Mật khẩu phải có từ 5 đến 72 ký tự.'
-        : 'Mật khẩu mới phải có từ 8 đến 72 ký tự.';
-    case 'same_password':
-      return 'Mật khẩu mới phải khác mật khẩu hiện tại.';
-    case 'not_installed':
-      return 'Supabase chưa có các hàm xác thực. Hãy chạy lại file supabase_schema.sql trong SQL Editor.';
-    case 'network':
-      return 'Không kết nối được Supabase. Vui lòng kiểm tra mạng rồi thử lại.';
-    default:
-      return 'Máy chủ gặp lỗi, vui lòng thử lại sau.';
-  }
-}
-
-// Chuyển bản ghi tài khoản từ Supabase thành đối tượng phiên đăng nhập (không chứa mật khẩu)
-function mapDbUserToSession(u) {
-  return {
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    role: u.role || 'USER',
-    createdAt: formatVietnamDate(u.created_at || Date.now())
-  };
-}
-
-function setForgotFeedback(message, type = 'error') {
-  const box = document.getElementById('forgotFeedback');
-  if (!box) return;
-  box.textContent = message;
-  box.className = `mt-4 p-3 rounded-xl text-xs ${type === 'success' ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300' : 'bg-red-500/15 border border-red-500/30 text-red-300'}`;
-  box.classList.remove('hidden');
-}
-
-// Bố cục modal theo chế độ: 'forgot' (quên mật khẩu) hoặc 'logged-in' (đổi mật khẩu khi đang đăng nhập)
-function applyPasswordModalMode(mode) {
-  passwordChangeMode = mode;
-  const isForgot = mode === 'forgot';
-  document.getElementById('forgotEmailGroup')?.classList.toggle('hidden', !isForgot);
-  document.getElementById('forgotCurrentGroup')?.classList.toggle('hidden', isForgot);
-
-  const title = document.getElementById('passwordChangeTitle');
-  if (title) title.textContent = isForgot ? 'Quên mật khẩu' : 'Đổi mật khẩu';
-  const description = document.getElementById('passwordChangeDescription');
-  if (description) {
-    description.textContent = isForgot
-      ? 'Nhập email tài khoản và mật khẩu mới để đặt lại mật khẩu.'
-      : `Đổi mật khẩu cho tài khoản ${currentUser.email}. Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.`;
-  }
-  const btn = document.getElementById('forgotChangePasswordBtn');
-  if (btn) {
-    btn.disabled = false;
-    btn.textContent = isForgot ? 'Đặt lại mật khẩu' : 'Cập nhật mật khẩu';
-  }
-  ['forgotCurrentPassword', 'forgotNewPassword', 'forgotConfirmPassword'].forEach(id => {
-    const input = document.getElementById(id);
-    if (input) input.value = '';
-  });
-  document.getElementById('forgotFeedback')?.classList.add('hidden');
-}
-
-window.openForgotPasswordModal = function() {
-  applyPasswordModalMode('forgot');
-  const emailInput = document.getElementById('forgotEmail');
-  if (emailInput) emailInput.value = document.getElementById('gateEmailInput')?.value.trim() || '';
-  document.getElementById('forgotPasswordModal')?.classList.remove('hidden');
-};
-
-window.closeForgotPasswordModal = function() {
-  document.getElementById('forgotPasswordModal')?.classList.add('hidden');
-  applyPasswordModalMode('forgot');
-};
-
-// Mở cùng khung từ tài khoản đang đăng nhập. Email lấy từ phiên hiện tại và không cho sửa.
-window.openLoggedInChangePasswordModal = function() {
-  if (!currentUser || currentUser.id === 'guest_user' || !currentUser.email) {
-    alert('Vui lòng đăng nhập trước khi đổi mật khẩu.');
-    return;
-  }
-  applyPasswordModalMode('logged-in');
-  const emailInput = document.getElementById('forgotEmail');
-  if (emailInput) emailInput.value = currentUser.email;
-  window.closeAuthModal();
-  document.getElementById('forgotPasswordModal')?.classList.remove('hidden');
-};
-
-window.submitNewPassword = async function() {
-  const isForgot = passwordChangeMode === 'forgot';
-  const email = String(isForgot ? document.getElementById('forgotEmail')?.value : currentUser.email).trim().toLowerCase();
-  const currentPassword = document.getElementById('forgotCurrentPassword')?.value || '';
-  const newPassword = document.getElementById('forgotNewPassword')?.value || '';
-  const confirmPassword = document.getElementById('forgotConfirmPassword')?.value || '';
-  const btn = document.getElementById('forgotChangePasswordBtn');
-  const idleText = isForgot ? 'Đặt lại mật khẩu' : 'Cập nhật mật khẩu';
-
-  // Kiểm tra phía trình duyệt (Supabase kiểm tra lại lần nữa ở phía CSDL)
-  if (!/^\S+@\S+\.\S+$/.test(email)) return setForgotFeedback('Vui lòng nhập email hợp lệ.');
-  if (!isForgot && !currentPassword) return setForgotFeedback('Vui lòng nhập mật khẩu hiện tại.');
-  if (newPassword.length < 8) return setForgotFeedback('Mật khẩu mới phải có ít nhất 8 ký tự.');
-  if (newPassword.length > 72) return setForgotFeedback('Mật khẩu mới tối đa 72 ký tự.');
-  if (newPassword !== confirmPassword) return setForgotFeedback('Mật khẩu xác nhận không khớp.');
-  if (!isForgot && currentPassword === newPassword) return setForgotFeedback('Mật khẩu mới phải khác mật khẩu hiện tại.');
-
-  if (btn) { btn.disabled = true; btn.textContent = 'Đang cập nhật...'; }
-  try {
-    const result = isForgot
-      ? await callAuthRpc('reset_password_by_email', { p_email: email, p_new_password: newPassword })
-      : await callAuthRpc('change_password', { p_email: email, p_current_password: currentPassword, p_new_password: newPassword });
-
-    if (!result.ok) {
-      setForgotFeedback(authErrorMessage(result, isForgot ? 'forgot' : 'change'));
-      return;
-    }
-
-    setForgotFeedback(isForgot
-      ? 'Đặt lại mật khẩu thành công! Hãy đăng nhập bằng mật khẩu mới.'
-      : 'Đổi mật khẩu thành công! Mật khẩu mới đã được lưu an toàn.', 'success');
-    // Xoá mật khẩu khỏi các ô nhập ngay sau khi thành công
-    ['forgotCurrentPassword', 'forgotNewPassword', 'forgotConfirmPassword'].forEach(id => {
-      const input = document.getElementById(id);
-      if (input) input.value = '';
-    });
-    if (isForgot) {
-      const loginEmail = document.getElementById('gateEmailInput');
-      if (loginEmail) loginEmail.value = email;
-    }
-    setTimeout(() => window.closeForgotPasswordModal(), 1600);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = idleText; }
-  }
-};
-
 window.openAuthModal = function() {
+  if (!currentUser) return;
   const modal = document.getElementById('authModal');
-  if (modal) modal.classList.remove('hidden'), modal.classList.add('flex');
-
-  if (currentUser.id !== 'guest_user' && currentUser.email) {
-    document.getElementById('authLoggedInView').classList.remove('hidden');
-    document.getElementById('authLoggedOutView').classList.add('hidden');
-    document.getElementById('modalUserEmail').innerText = currentUser.email;
-    document.getElementById('modalUserRole').innerHTML = `<span class="text-xs px-2.5 py-0.5 rounded-full uppercase font-bold ${currentUser.role === 'ADMIN' ? 'bg-[#f2c14e]/30 text-[#f2c14e]' : 'bg-white/20 text-white'}">${currentUser.role}</span>`;
-  } else {
-    document.getElementById('authLoggedInView').classList.add('hidden');
-    document.getElementById('authLoggedOutView').classList.remove('hidden');
-  }
+  document.getElementById('modalUserName').textContent = currentUser.name;
+  document.getElementById('modalUserRole').textContent = currentUser.role;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
 };
 
 window.closeAuthModal = function() {
   const modal = document.getElementById('authModal');
-  if (modal) modal.classList.add('hidden'), modal.classList.remove('flex');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
 };
 
 window.handleLogout = async function() {
-  window.closeForgotPasswordModal?.();
-  if (supabaseClient && supabaseClient.auth) {
-    try { await supabaseClient.auth.signOut(); } catch (e) {}
-  }
-  currentUser = {
-    id: 'guest_user',
-    email: '',
-    name: 'Khách',
-    role: 'USER'
-  };
-  localStorage.removeItem('iris_active_user');
-  updateUserUI();
-  window.closeAuthModal();
-
-  // Reset form và trạng thái nút bấm để người dùng có thể đăng nhập lại ngay lập tức
-  resetGateAuthForm(false);
-  window.switchGateAuthTab('signin');
-
-  const gate = document.getElementById('authGateScreen');
-  if (gate) {
-    gate.classList.remove('hidden');
+  try {
+    await apiRequest('/auth/logout', { method: 'POST' });
+    location.replace('/');
+  } catch (error) {
+    window.closeAuthModal();
+    announceHistory(error.message);
   }
 };
 
@@ -3295,50 +2676,19 @@ function initNavbarScrollHide() {
   }
 }
 
-// Kiểm tra API & Supabase Health Check thật
+// Kiểm tra dịch vụ mô hình
 async function checkApiHealth() {
   const dot = document.getElementById('apiStatusDot');
   const text = document.getElementById('apiStatusText');
+  let online = false;
   try {
-    let isSupabaseOnline = false;
-    if (supabaseClient) {
-      try {
-        const { error } = await supabaseClient.from('app_users').select('id', { count: 'exact', head: true });
-        isSupabaseOnline = !error;
-      } catch (e) {}
-    }
-
-    // Kiểm tra kết nối /health (có fallback file tĩnh /health và /health.json)
-    let isApiOnline = false;
-    try {
-      const res = await fetch(`${IRIS_API_BASE}/health`, { signal: AbortSignal.timeout(8000) });
-      if (res.ok) {
-        const h = await res.json().catch(() => ({}));
-        // Chỉ coi là Online khi Python SVM API thật sự phản hồi.
-        isApiOnline = h.python_api !== 'offline';
-      }
-    } catch (e) {}
-
-    if (dot) {
-      dot.className = isSupabaseOnline || isApiOnline
-        ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse'
-        : 'w-2 h-2 rounded-full bg-emerald-400';
-    }
-    if (text) {
-      if (isApiOnline && isSupabaseOnline) {
-        text.innerText = 'API & Supabase Online';
-      } else if (isSupabaseOnline) {
-        text.innerText = 'Supabase Connected';
-      } else if (isApiOnline) {
-        text.innerText = 'API Online';
-      } else {
-        text.innerText = 'SVM Local Active';
-      }
-    }
-  } catch (e) {
-    if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-    if (text) text.innerText = 'Supabase Connected';
-  }
+    const response = await fetch('/health', { signal: AbortSignal.timeout(8000) });
+    online = response.ok && (await response.json()).python_api === 'online';
+  } catch {}
+  if (dot) dot.className = online
+    ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse'
+    : 'w-2 h-2 rounded-full bg-amber-400';
+  if (text) text.textContent = online ? 'SVM trực tuyến' : 'SVM chưa sẵn sàng';
 }
 
 // =====================================================================
@@ -3460,46 +2810,6 @@ function initChartResizeHandlers() {
     setTimeout(resizeCharts, 250);
   });
 }
-
-// =====================================================================
-// SUPABASE CONFIGURATION MODAL HELPERS
-// =====================================================================
-window.openSupabaseConfigModal = function() {
-  const modal = document.getElementById('supabaseConfigModal');
-  const urlInput = document.getElementById('inputSupabaseUrl');
-  const keyInput = document.getElementById('inputSupabaseKey');
-  if (urlInput) urlInput.value = localStorage.getItem('supabase_url') || SUPABASE_URL;
-  if (keyInput) keyInput.value = localStorage.getItem('supabase_anon_key') || SUPABASE_ANON_KEY;
-  if (modal) {
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-  }
-};
-
-window.closeSupabaseConfigModal = function() {
-  const modal = document.getElementById('supabaseConfigModal');
-  if (modal) {
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-  }
-};
-
-window.saveSupabaseConfig = function() {
-  const urlInput = document.getElementById('inputSupabaseUrl');
-  const keyInput = document.getElementById('inputSupabaseKey');
-  if (urlInput && keyInput) {
-    const url = urlInput.value.trim();
-    const key = keyInput.value.trim();
-    if (!url || !key) {
-      alert('Vui lòng nhập đầy đủ URL và Anon Key!');
-      return;
-    }
-    localStorage.setItem('supabase_url', url);
-    localStorage.setItem('supabase_anon_key', key);
-    alert('✅ Đã lưu cấu hình Supabase! Trang web sẽ tải lại để kết nối với cơ sở dữ liệu của bạn...');
-    window.location.reload();
-  }
-};
 
 // =====================================================================
 // 17. KHỞI TẠO DOM READY

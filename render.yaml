@@ -1,37 +1,39 @@
-# Render Blueprint: 3 service (Python API -> Node API -> Static frontend)
-# Khi tạo Blueprint, Render sẽ hỏi 2 biến "sync: false" (điền URL của service trước đó).
 services:
   - type: web
-    name: iris-svm-python-api
+    name: Iris-SVM-Final
     runtime: python
     rootDir: backend/python-api
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
+    envVars:
+      - key: IRIS_ML_SECRET
+        sync: false
 
   - type: web
-    name: iris-svm-node-api
+    name: Iris-SVM-Final-1
     runtime: node
-    rootDir: backend/node-api
     plan: free
-    buildCommand: npm install
-    startCommand: npm start
+    buildCommand: npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend/node-api
+    startCommand: npm start --prefix backend/node-api
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 22
+      - key: DA1_PUBLIC_ORIGIN
+        sync: false
+      - key: DA1_IDENTITY_SECRET
+        sync: false
+      - key: IDENTITY_CENTER_URL
+        value: https://identity-center.onrender.com
+      - key: IDENTITY_API_URL
+        value: https://breast-cancer-da2-api.onrender.com
+      - key: IRIS_SUPABASE_URL
+        sync: false
+      - key: IRIS_SUPABASE_SERVICE_KEY
+        sync: false
       - key: SVM_API_URL
-        sync: false   # dien: https://<python-service>.onrender.com
-
-  - type: web
-    name: iris-svm-frontend
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm install && npm run build
-    staticPublishPath: dist
-    envVars:
-      - key: NODE_VERSION
-        value: 22
-      - key: VITE_API_BASE_URL
-        sync: false   # dien: https://<node-service>.onrender.com
+        sync: false
+      - key: IRIS_ML_SECRET
+        sync: false

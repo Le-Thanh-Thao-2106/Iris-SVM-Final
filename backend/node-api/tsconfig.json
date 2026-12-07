@@ -6,6 +6,7 @@
     "strict": false,
     "skipLibCheck": true,
     "esModuleInterop": true,
+    "allowImportingTsExtensions": true,
     "types": [
       "node"
     ],
