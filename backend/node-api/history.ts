@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { database, getUser, HttpError, requireAdmin, requireUser, route } from './identity.ts';
+import { scheduleExperimentSync } from './experiment-sync.ts';
 
 const kernels = new Set(['linear', 'rbf', 'poly', 'sigmoid']);
 const species = new Set(['setosa', 'versicolor', 'virginica']);
@@ -118,6 +119,7 @@ export function registerHistory(app: Express) {
       f1_score: number(body.f1_score, 0, 100), support_vector_count: Math.trunc(number(body.support_vector_count)),
       execution_time_ms: number(body.execution_time_ms),
     });
+    scheduleExperimentSync();
     res.status(201).json(row);
   }));
 
@@ -127,16 +129,19 @@ export function registerHistory(app: Express) {
     const path = '/api/history/' + resource;
     app.delete(path, route(async (req, res) => {
       await remove(table, ownerFilter(req, true));
+      if (resource === 'experiments') scheduleExperimentSync();
       res.sendStatus(204);
     }));
     app.delete(path + '/:id', route(async (req, res) => {
       await remove(table, { ...ownerFilter(req), id: 'eq.' + historyId(req.params.id) });
+      if (resource === 'experiments') scheduleExperimentSync();
       res.sendStatus(204);
     }));
   }
 
   app.delete('/api/history/admin/experiments', requireAdmin, route(async (_req, res) => {
     await remove('experiment_history', { id: 'not.is.null' });
+    scheduleExperimentSync();
     res.sendStatus(204);
   }));
 }

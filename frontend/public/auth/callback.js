@@ -24,7 +24,6 @@ async function finishLogin() {
       status.textContent = error.error || 'Không thể xác minh đăng nhập.';
       return;
     }
-    sessionStorage.setItem('iris_login_completed', '1');
     location.replace('/');
   } catch {
     status.textContent = 'Không thể kết nối dịch vụ đăng nhập. Hãy quay lại Iris-SVM để thử lại.';

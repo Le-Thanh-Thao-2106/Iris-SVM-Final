@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { ErrorRequestHandler } from 'express';
 import { HttpError, registerIdentity, requireUser } from './identity.ts';
 import { registerHistory } from './history.ts';
+import { startExperimentSync } from './experiment-sync.ts';
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 const SVM_API_URL = (process.env.SVM_API_URL || (process.env.SVM_API_HOST ? `http://${process.env.SVM_API_HOST}` : 'http://127.0.0.1:8000')).replace(/\/$/, '');
@@ -256,4 +257,5 @@ app.use(handleError);
 
 export const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`Node API running at http://0.0.0.0:${PORT}`);
+  startExperimentSync();
 });
