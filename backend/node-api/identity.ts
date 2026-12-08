@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Express, Request, RequestHandler } from 'express';
 
 const origin = process.env.DA1_PUBLIC_ORIGIN || 'http://localhost:3000';
@@ -13,6 +13,7 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const cookieOptions = { httpOnly: true, secure, sameSite: 'lax' as const, path: '/' };
 const attemptCookie = 'iris_login';
 const sessionCookie = 'iris_session';
+const reauthCookie = 'iris_reauth';
 
 type User = { id: string; name: string; role: 'USER' | 'ADMIN'; created_at: string };
 
@@ -27,6 +28,18 @@ function readCookie(req: Request, key: string) {
 
 function validToken(value: unknown): value is string {
   return typeof value === 'string' && tokenPattern.test(value);
+}
+
+function signedReauthTime(timestamp: string) {
+  const signature = createHmac('sha256', secret).update('iris-logout:' + timestamp).digest('base64url');
+  return timestamp + '.' + signature;
+}
+
+function reauthTime(req: Request) {
+  const value = readCookie(req, reauthCookie);
+  if (!/^\d{13}\.[A-Za-z0-9_-]{43}$/.test(value)) return 0;
+  const timestamp = value.slice(0, 13);
+  return timingSafeEqual(Buffer.from(value), Buffer.from(signedReauthTime(timestamp))) ? Number(timestamp) : 0;
 }
 
 export class HttpError extends Error {
@@ -99,7 +112,7 @@ export function registerIdentity(app: Express) {
     next();
   });
 
-  app.get('/auth/launch', route(async (_req, res) => {
+  app.get('/auth/launch', route(async (req, res) => {
     if (secret.length < 32) throw new HttpError(503, 'Kết nối Identity Center cho DA1 chưa được cấu hình.');
     const state = token();
     const verifier = token();
@@ -109,6 +122,7 @@ export function registerIdentity(app: Express) {
     redirect.search = new URLSearchParams({
       app: 'da1', state, code_challenge: digest(verifier).toString('base64url'), origin,
     }).toString();
+    if (reauthTime(req)) redirect.searchParams.set('prompt', 'login');
     res.redirect(303, redirect.toString());
   }));
 
@@ -137,6 +151,11 @@ export function registerIdentity(app: Express) {
     }
     if (!response.ok) throw new HttpError(503, 'Identity Center tạm thời không khả dụng.');
     const profile = await response.json();
+    const loggedOutAt = reauthTime(req);
+    if (loggedOutAt && (!Number.isSafeInteger(profile.authenticated_at_ms)
+        || profile.authenticated_at_ms <= loggedOutAt)) {
+      throw new HttpError(401, 'Hãy quay lại Iris-SVM và nhập lại tài khoản, mật khẩu.');
+    }
     const expires = Math.min(Number(profile.expires_at), Math.floor(Date.now() / 1000) + 8 * 3600);
     if (typeof profile.account_id !== 'string' || !uuidPattern.test(profile.account_id)
         || typeof profile.display_name !== 'string' || !profile.display_name.trim()
@@ -153,6 +172,7 @@ export function registerIdentity(app: Express) {
       p_expires: new Date(expires * 1000).toISOString(),
     });
     res.cookie(sessionCookie, session, cookieOptions);
+    if (loggedOutAt) res.clearCookie(reauthCookie, cookieOptions);
     res.sendStatus(204);
   }));
 
@@ -160,7 +180,10 @@ export function registerIdentity(app: Express) {
   app.post('/auth/logout', route(async (req, res) => {
     if (req.get('Origin') !== origin) throw new HttpError(403, 'Yêu cầu phải đến từ Iris-SVM.');
     const session = readCookie(req, sessionCookie);
-    if (validToken(session)) await rpc('iris_close_session', { p_token_hash: hash(session) });
+    if (validToken(session)) {
+      await rpc('iris_close_session', { p_token_hash: hash(session) });
+      res.cookie(reauthCookie, signedReauthTime(String(Date.now())), cookieOptions);
+    }
     res.clearCookie(sessionCookie, cookieOptions).clearCookie(attemptCookie, cookieOptions).sendStatus(204);
   }));
 }

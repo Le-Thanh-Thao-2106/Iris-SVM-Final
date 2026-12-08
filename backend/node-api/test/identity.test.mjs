@@ -23,6 +23,7 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   let role = 'USER';
   let challenge;
   let exchangeCalls = 0;
+  let authenticatedAt = Date.now() - 60_000;
   let modelCalls = 0;
   let deletion;
   let inserted;
@@ -44,7 +45,8 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
           assert.equal(body.code, code);
           assert.equal(createHash('sha256').update(body.verifier).digest('base64url'), challenge);
           exchangeCalls++;
-          return json({ account_id: account, display_name: 'Người dùng thử', expires_at: Date.now() / 1000 + 60 });
+          return json({ account_id: account, display_name: 'Người dùng thử',
+            expires_at: Date.now() / 1000 + 60, authenticated_at_ms: authenticatedAt });
         case '/predict':
           assert.equal(req.headers['x-iris-ml-key'], modelSecret);
           modelCalls++;
@@ -138,6 +140,7 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   assert.equal(launchUrl.hostname, 'identity.example.invalid');
   assert.equal(launchUrl.searchParams.get('app'), 'da1');
   assert.equal(launchUrl.searchParams.get('origin'), iris);
+  assert.equal(launchUrl.searchParams.get('prompt'), null);
   const state = launchUrl.searchParams.get('state');
   challenge = launchUrl.searchParams.get('code_challenge');
   assert.equal((await post('/auth/exchange', { state, code }, pending, 'https://other.invalid')).status, 403);
@@ -173,6 +176,24 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   assert.equal((await getSession('/api/history')).status, 200);
   assert.equal((await remove('/api/history/admin/experiments')).status, 204);
   assert.deepEqual(deletion, { id: 'not.is.null' });
-  assert.equal((await post('/auth/logout', {}, cookie)).status, 204);
+  const logout = await post('/auth/logout', {}, cookie);
+  assert.equal(logout.status, 204);
   assert.equal((await getSession('/auth/me')).status, 401);
+  const reauthCookie = logout.headers.getSetCookie().find(value => value.startsWith('iris_reauth='));
+  assert.match(reauthCookie, /HttpOnly; SameSite=Lax/);
+  const mustReauth = reauthCookie.split(';')[0];
+  const loginAgain = async () => {
+    const result = await get('/auth/launch', { redirect: 'manual', headers: { Cookie: mustReauth } });
+    assert.equal(result.status, 303);
+    const redirect = new URL(result.headers.get('location'));
+    assert.equal(redirect.searchParams.get('prompt'), 'login');
+    challenge = redirect.searchParams.get('code_challenge');
+    const attempt = result.headers.getSetCookie()[0].split(';')[0];
+    return post('/auth/exchange', { state: redirect.searchParams.get('state'), code }, attempt + '; ' + mustReauth);
+  };
+  assert.equal((await loginAgain()).status, 401);
+  authenticatedAt = Date.now();
+  const freshExchange = await loginAgain();
+  assert.equal(freshExchange.status, 204);
+  assert.ok(freshExchange.headers.getSetCookie().some(value => value.startsWith('iris_reauth=;')));
 });
