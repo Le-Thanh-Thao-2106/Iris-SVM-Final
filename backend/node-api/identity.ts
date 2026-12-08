@@ -49,7 +49,9 @@ export async function database(path: string, init: RequestInit = {}) {
     ...init, headers, signal: AbortSignal.timeout(12000), redirect: 'error',
   });
   if (!response.ok) {
-    console.error('Iris database request failed:', response.status);
+    const error = await response.json().catch(() => null);
+    const code = typeof error?.code === 'string' && /^[A-Z0-9]{5,8}$/.test(error.code) ? error.code : '';
+    console.error('Iris database request failed:', init.method || 'GET', path.split('?')[0], response.status, code);
     throw new HttpError(503, 'Cơ sở dữ liệu Iris tạm thời không khả dụng.');
   }
   const body = await response.text();

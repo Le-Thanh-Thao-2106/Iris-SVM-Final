@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { database, getUser, HttpError, requireAdmin, requireUser, route } from './identity.ts';
 
@@ -62,7 +63,7 @@ async function insert(table: string, payload: object) {
   const rows = await database(table, {
     method: 'POST',
     headers: { Prefer: 'return=representation' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ id: randomUUID(), ...payload }),
   });
   return rows[0];
 }
