@@ -26,9 +26,9 @@ services:
       - key: DA1_IDENTITY_SECRET
         sync: false
       - key: IDENTITY_CENTER_URL
-        value: https://identity-center.onrender.com
+        value: https://thanhthao-identity-sso.onrender.com
       - key: IDENTITY_API_URL
-        value: https://breast-cancer-da2-api.onrender.com
+        value: https://thanhthao-identity-sso.onrender.com
       - key: IRIS_SUPABASE_URL
         sync: false
       - key: IRIS_SUPABASE_SERVICE_KEY

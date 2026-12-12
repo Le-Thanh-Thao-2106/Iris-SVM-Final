@@ -1,13 +1,13 @@
 import { rpc } from './identity.ts';
 
-const authority = process.env.IDENTITY_API_URL || 'https://breast-cancer-da2-api.onrender.com';
+const reportsEndpoint = process.env.DA1_REPORTS_API_URL || '';
 const secret = process.env.DA1_IDENTITY_SECRET || '';
 let pending: NodeJS.Timeout | undefined;
 let running = false;
 let requested = false;
 
 export function scheduleExperimentSync() {
-  if (secret.length < 32) return;
+  if (!reportsEndpoint || secret.length < 32) return;
   requested = true;
   if (pending || running) return;
   pending = setTimeout(() => {
@@ -22,7 +22,7 @@ async function syncExperiments() {
   requested = false;
   try {
     const snapshot = await rpc('iris_experiment_snapshot', {});
-    const response = await fetch(new URL('/account/portal/da1/experiments/snapshot', authority), {
+    const response = await fetch(new URL('/account/portal/da1/experiments/snapshot', reportsEndpoint), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-DA1-Client': secret },
       body: JSON.stringify(snapshot),
@@ -39,7 +39,7 @@ async function syncExperiments() {
 }
 
 export function startExperimentSync() {
-  if (secret.length < 32) return;
+  if (!reportsEndpoint || secret.length < 32) return;
   scheduleExperimentSync();
   setInterval(scheduleExperimentSync, 5 * 60 * 1000).unref();
 }
