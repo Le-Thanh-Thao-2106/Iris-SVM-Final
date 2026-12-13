@@ -2,8 +2,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { Express, Request, RequestHandler } from 'express';
 
 const origin = process.env.DA1_PUBLIC_ORIGIN || 'http://localhost:3000';
-const portal = process.env.IDENTITY_CENTER_URL || 'https://identity-center.onrender.com';
-const authority = process.env.IDENTITY_API_URL || 'https://breast-cancer-da2-api.onrender.com';
+const portal = process.env.IDENTITY_CENTER_URL || 'https://thanhthao-identity-sso.onrender.com';
+const authority = process.env.IDENTITY_API_URL || 'https://thanhthao-identity-sso.onrender.com';
 const secret = process.env.DA1_IDENTITY_SECRET || '';
 const supabase = process.env.IRIS_SUPABASE_URL || '';
 const databaseKey = process.env.IRIS_SUPABASE_SERVICE_KEY || '';
