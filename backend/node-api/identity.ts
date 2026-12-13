@@ -95,6 +95,18 @@ export const requireUser = route(async (req, res, next) => {
     res.clearCookie(sessionCookie, cookieOptions);
     throw new HttpError(401, 'Phiên Iris đã hết hạn.');
   }
+  // Old local role values cannot elevate a session without a valid grant.
+  user.role = 'USER';
+  // Role hint signed by this backend and bound to the opaque session.
+  const role = readCookie(req,'iris_access');
+  if (role && secret.length >= 32) {
+    const flags = role.slice(0,2);
+    const expected = flags + createHmac('sha256',secret).update('access:'+session+':'+flags).digest('base64url');
+    if (/^[01]{2}[A-Za-z0-9_-]{43}$/.test(role) && timingSafeEqual(Buffer.from(role),Buffer.from(expected))) {
+      user.role = flags[0]==='1' ? 'ADMIN' : 'USER';
+      user.site_owner = flags[1]==='1';
+    }
+  }
   (req as Request & { irisUser: User }).irisUser = user;
   next();
 });
@@ -171,6 +183,10 @@ export function registerIdentity(app: Express) {
       p_previous_hash: validToken(previous) ? hash(previous) : null,
       p_expires: new Date(expires * 1000).toISOString(),
     });
+    if (typeof profile.app_admin === 'boolean') {
+      const flags = (profile.app_admin ? '1':'0') + (profile.site_owner ? '1':'0');
+      res.cookie('iris_access', flags+createHmac('sha256',secret).update('access:'+session+':'+flags).digest('base64url'),cookieOptions);
+    }
     res.cookie(sessionCookie, session, cookieOptions);
     if (loggedOutAt) res.clearCookie(reauthCookie, cookieOptions);
     res.sendStatus(204);
@@ -184,6 +200,6 @@ export function registerIdentity(app: Express) {
       await rpc('iris_close_session', { p_token_hash: hash(session) });
       res.cookie(reauthCookie, signedReauthTime(String(Date.now())), cookieOptions);
     }
-    res.clearCookie(sessionCookie, cookieOptions).clearCookie(attemptCookie, cookieOptions).sendStatus(204);
+    res.clearCookie("iris_access", cookieOptions).clearCookie(sessionCookie, cookieOptions).clearCookie(attemptCookie, cookieOptions).sendStatus(204);
   }));
 }

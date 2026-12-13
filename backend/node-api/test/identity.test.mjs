@@ -45,7 +45,7 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
           assert.equal(body.code, code);
           assert.equal(createHash('sha256').update(body.verifier).digest('base64url'), challenge);
           exchangeCalls++;
-          return json({ account_id: account, display_name: 'Người dùng thử',
+          return json({ ...(exchangeCalls > 1 ? {app_admin:true,site_owner:false} : {}), account_id: account, display_name: 'Người dùng thử',
             expires_at: Date.now() / 1000 + 60, authenticated_at_ms: authenticatedAt });
         case '/predict':
           assert.equal(req.headers['x-iris-ml-key'], modelSecret);
@@ -173,9 +173,7 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   assert.deepEqual(deletion, { user_id: 'eq.' + resident, id: 'eq.' + record });
   assert.equal((await remove('/api/history/admin/experiments')).status, 403);
   role = 'ADMIN';
-  assert.equal((await getSession('/api/history')).status, 200);
-  assert.equal((await remove('/api/history/admin/experiments')).status, 204);
-  assert.deepEqual(deletion, { id: 'not.is.null' });
+  assert.equal((await remove('/api/history/admin/experiments')).status, 403);
   const logout = await post('/auth/logout', {}, cookie);
   assert.equal(logout.status, 204);
   assert.equal((await getSession('/auth/me')).status, 401);
@@ -195,5 +193,18 @@ test('DA1 exchanges a portal code and checks the session on protected routes', a
   authenticatedAt = Date.now();
   const freshExchange = await loginAgain();
   assert.equal(freshExchange.status, 204);
+  role = 'USER';
+  const renewed = freshExchange.headers.getSetCookie().map(v => v.split(';')[0]);
+  const fresh = renewed.find(v => v.startsWith('iris_session='));
+  const proof = renewed.find(v => v.startsWith('iris_access='));
+  const readRole = async grant => (await (await get('/auth/me', {headers:{Cookie:fresh+'; '+grant}})).json()).role;
+  assert.equal(await readRole(proof), 'ADMIN');
+  assert.equal(await readRole(proof.replace('=10','=11')), 'USER');
+  role = 'ADMIN';
+  assert.equal(await readRole(''), 'USER');
+  const privileged = { Cookie: fresh+'; '+proof, Origin: iris };
+  assert.equal((await get('/api/history', {headers:privileged})).status, 200);
+  assert.equal((await get('/api/history/admin/experiments', {method:'DELETE', headers:privileged})).status, 204);
+  assert.deepEqual(deletion, { id: 'not.is.null' });
   assert.ok(freshExchange.headers.getSetCookie().some(value => value.startsWith('iris_reauth=;')));
 });

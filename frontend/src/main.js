@@ -112,6 +112,7 @@ function updateLoginGate(message, showLogin) {
 }
 
 function clearSession(message) {
+  window.ltOwner = false;
   currentUser = null;
   historyVersion++;
   userHistory = [];
@@ -167,6 +168,7 @@ async function initUserSession() {
     updateLoginGate(error.message, true);
     return;
   }
+  window.ltOwner = currentUser?.site_owner === true;
   updateUserUI();
   document.getElementById('authGateScreen').classList.add('hidden');
   document.getElementById('mainNavbar').inert = false;
