@@ -120,7 +120,11 @@ app.post('/train-all', requireUser, async (req, res) => {
   }
 });
 
-app.post('/predict', requireUser, async (req, res) => {
+app.post(['/predict', '/guest/predict'], (req, res, next) => {
+  if (req.path !== '/guest/predict') return requireUser(req, res, next);
+  req.body = { sepal_length: 5.1, sepal_width: 3.5, petal_length: 1.4, petal_width: 0.2, kernel: 'rbf' };
+  next();
+}, async (req, res) => {
   try {
     const response = await fetch(`${SVM_API_URL}/predict`, {
       method: 'POST',
