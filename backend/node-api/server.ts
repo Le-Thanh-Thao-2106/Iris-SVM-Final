@@ -122,7 +122,12 @@ app.post('/train-all', requireUser, async (req, res) => {
 
 app.post(['/predict', '/guest/predict'], (req, res, next) => {
   if (req.path !== '/guest/predict') return requireUser(req, res, next);
-  req.body = { sepal_length: 5.1, sepal_width: 3.5, petal_length: 1.4, petal_width: 0.2, kernel: 'rbf' };
+  const fields = ['sepal_length', 'sepal_width', 'petal_length', 'petal_width'];
+  if (!fields.every(key => typeof req.body?.[key] === 'number' && req.body[key] > 0 && req.body[key] <= 20)
+      || !['linear','rbf','poly','sigmoid'].includes(req.body.kernel)) {
+    return res.status(422).json({error: 'Thông số mẫu Iris không hợp lệ.'});
+  }
+  req.body = Object.fromEntries([...fields, 'kernel'].map(key => [key, req.body[key]]));
   next();
 }, async (req, res) => {
   try {

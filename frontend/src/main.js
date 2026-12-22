@@ -98,6 +98,7 @@ const SPECIES_COLORS = {
 // =====================================================================
 // 3. USER AUTHENTICATION & IDENTITY CENTER SESSION
 // =====================================================================
+const guestMode = new URLSearchParams(location.search).get('view') === 'guest';
 let currentUser = null;
 let registeredUsers = [];
 let historyVersion = 0;
@@ -161,6 +162,17 @@ const guessStats = {
 // 4. SESSION & UI INITIALIZATION & SUPABASE SYNC
 // =====================================================================
 async function initUserSession() {
+  if (guestMode) {
+    document.getElementById('authGateScreen').classList.add('hidden');
+    for (const id of ['mainNavbar','mobileNavDrawer','root']) document.getElementById(id).inert = false;
+    document.getElementById('userDisplayName').textContent = 'Khách';
+    document.getElementById('userRoleBadge').textContent = 'Chế độ khách';
+    for (const el of document.querySelectorAll('[onclick*="historyPage"],[onclick*="adminPage"],#btnTrainSelectedFeatures')) {
+      el.disabled = true;
+      el.title = 'Đăng nhập để sử dụng';
+    }
+    return;
+  }
   updateLoginGate('Đang kiểm tra phiên đăng nhập…', false);
   try {
     currentUser = await apiRequest('/auth/me');
@@ -431,7 +443,7 @@ async function fetchJsonWithRetry(url, options = {}, { retries = 3, baseDelay = 
 
 async function callPredictAPI(sl, sw, pl, pw, kernel) {
   const k = (kernel || document.getElementById('svmKernel')?.value || 'linear').toLowerCase();
-  const data = await fetchJsonWithRetry(`/predict`, {
+  const data = await fetchJsonWithRetry(guestMode ? "/guest/predict" : "/predict", {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -2558,6 +2570,7 @@ function renderAdminStats() {
 // 14. IDENTITY CENTER & TÀI KHOẢN IRIS
 // =====================================================================
 window.openAuthModal = function() {
+  if (guestMode) { location.assign("/auth/launch"); return; }
   if (!currentUser) return;
   const modal = document.getElementById('authModal');
   document.getElementById('modalUserName').textContent = currentUser.name;
@@ -2825,5 +2838,5 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted) clearSession('Vui lòng đăng nhập qua Identity Center.');
+  if (event.persisted && !guestMode) clearSession('Vui lòng đăng nhập qua Identity Center.');
 });
