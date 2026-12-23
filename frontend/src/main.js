@@ -167,7 +167,18 @@ async function initUserSession() {
     for (const id of ['mainNavbar','mobileNavDrawer','root']) document.getElementById(id).inert = false;
     document.getElementById('userDisplayName').textContent = 'Khách';
     document.getElementById('userRoleBadge').textContent = 'Chế độ khách';
-    for (const el of document.querySelectorAll('[onclick*="historyPage"],[onclick*="adminPage"],#btnTrainSelectedFeatures')) {
+    for (const id of ['adminNavPillSection','mobileAdminSection']) document.getElementById(id).style.display = 'flex';
+    const signIn = document.querySelector('#authModal [onclick="handleLogout()"]');
+    signIn.textContent = 'Tiếp tục với Identity Center';
+    signIn.onclick = () => location.assign('/auth/launch');
+    for (const id of ['adminExperimentsPage','adminManagePage','historyPage']) {
+      const page = document.getElementById(id);
+      const note = document.createElement('p');
+      note.textContent = 'Xem trước · Đăng nhập với quyền phù hợp để sử dụng dữ liệu tài khoản.';
+      page.prepend(note);
+      page.querySelectorAll('input,button,select').forEach(control => control.disabled = true);
+    }
+    for (const el of document.querySelectorAll('#btnTrainSelectedFeatures')) {
       el.disabled = true;
       el.title = 'Đăng nhập để sử dụng';
     }
@@ -2570,7 +2581,12 @@ function renderAdminStats() {
 // 14. IDENTITY CENTER & TÀI KHOẢN IRIS
 // =====================================================================
 window.openAuthModal = function() {
-  if (guestMode) { location.assign("/auth/launch"); return; }
+  if (guestMode) {
+    const modal = document.getElementById('authModal');
+    document.getElementById('modalUserName').textContent = 'Khách';
+    document.getElementById('modalUserRole').textContent = 'Đăng nhập để quản lý tài khoản';
+    modal.classList.remove('hidden'); modal.classList.add('flex'); return;
+  }
   if (!currentUser) return;
   const modal = document.getElementById('authModal');
   document.getElementById('modalUserName').textContent = currentUser.name;
